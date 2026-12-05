@@ -65,10 +65,12 @@ def _require_approvable(action: dict, role: str, approver: str, reason: str, db,
         raise ApprovalError(403, "four-eyes: the approver cannot be the playbook owner")
 
 
-def approve(db, tenant_key: str, tenant_id: int | None, action: dict, approver: str, role: str,
-            reason: str) -> dict:
-    """Approve and execute. Raises ApprovalError on a failed check. Returns the updated action."""
-    _require_approvable(action, role, approver, reason, db, tenant_key)
+def execute_action(db, tenant_key: str, tenant_id: int | None, action: dict, actor: str,
+                   reason: str = "") -> None:
+    """Dispatch a decided action to its agent and mark it executed. Shared by the human approval path
+    (approve) and the worker's auto path (actor='auto'), so auto and approved blocks run through the
+    exact same dispatch + timing + audit + notify. On dispatch failure the action is set 'failed' and
+    an ApprovalError is raised: the API surfaces it; the worker catches it and keeps the 'failed' row."""
     base = wazuh_api.endpoints().get(tenant_key)
     if not base:
         raise ApprovalError(503, "no manager API endpoint configured for this tenant")
@@ -79,8 +81,8 @@ def approve(db, tenant_key: str, tenant_id: int | None, action: dict, approver: 
                              ttl_seconds=action["block_seconds"] if action["action_type"] == "block_ip" else None)
     except wazuh_api.WazuhApiError as e:
         db.execute(soar_actions.update().where(soar_actions.c.id == action["id"]).values(
-            status="failed", error=str(e), approved_by=approver, reason=reason, updated_at=now))
-        audit.append_entry(db, approver, tenant_id, "soar.execute_failed",
+            status="failed", error=str(e), approved_by=actor, reason=reason, updated_at=now))
+        audit.append_entry(db, actor, tenant_id, "soar.execute_failed",
                            f"{action['action_type']}:{action['target']}", "failed")
         raise ApprovalError(502, f"dispatch failed: {e}")
 
@@ -89,13 +91,20 @@ def approve(db, tenant_key: str, tenant_id: int | None, action: dict, approver: 
     expires = (now + datetime.timedelta(seconds=action["block_seconds"] or 3600)
                if action["action_type"] == "block_ip" else None)
     db.execute(soar_actions.update().where(soar_actions.c.id == action["id"]).values(
-        status="executed", approved_by=approver, reason=reason, executed_by=approver,
+        status="executed", approved_by=actor, reason=reason, executed_by=actor,
         executed_at=now, block_expires_at=expires, updated_at=now))
-    audit.append_entry(db, approver, tenant_id, "soar.executed",
+    audit.append_entry(db, actor, tenant_id, "soar.executed",
                        f"{action['action_type']}:{action['target']}", "executed")
     ctx = notify.incident_ctx(db, tenant_key, action["incident_id"])
     ctx.update({"action": action["action_type"], "action_status": "executed"})
     notify.notify_safe(db, tenant_key, "action_executed", ctx, ctx.get("severity") or 0)
+
+
+def approve(db, tenant_key: str, tenant_id: int | None, action: dict, approver: str, role: str,
+            reason: str) -> dict:
+    """Approve and execute. Raises ApprovalError on a failed check. Returns the updated action."""
+    _require_approvable(action, role, approver, reason, db, tenant_key)
+    execute_action(db, tenant_key, tenant_id, action, approver, reason)
     return get_action(db, tenant_key, action["id"])
 
 

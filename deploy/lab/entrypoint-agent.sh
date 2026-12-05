@@ -192,9 +192,14 @@ fi
 # --- enroll with the master if we don't already have keys ---
 # Dynamic IP ("any") - see the note above sed-ing <address> for why this
 # no longer needs -I <static-ip>.
+# ENROLL_GROUPS (optional): comma-separated agent groups to register into at enrollment, so the
+# manager auto-syncs that group's shared files (e.g. the YARA ruleset) to this agent - native Wazuh
+# centralized configuration, no manual copying onto the agent. Empty => default group only.
+enroll_group_arg=""
+[ -n "${ENROLL_GROUPS:-}" ] && enroll_group_arg="-G ${ENROLL_GROUPS}"
 if [ ! -s "$CLIENT_KEYS" ]; then
     for i in $(seq 1 60); do
-        "${SHADOWTRACER_INSTALL_DIR}/bin/agent-auth" -m "$MANAGER_ENROLL_HOST" -p 1515 -A "$AGENT_NAME" -P "$ENROLL_PASSWORD" -a && break
+        "${SHADOWTRACER_INSTALL_DIR}/bin/agent-auth" -m "$MANAGER_ENROLL_HOST" -p 1515 -A "$AGENT_NAME" -P "$ENROLL_PASSWORD" $enroll_group_arg -a && break
         echo "agent-auth: waiting for $MANAGER_ENROLL_HOST:1515 (attempt $i)"
         sleep 3
     done

@@ -24,8 +24,15 @@ class Decision:
     breaker_trip_reason: str | None = None
 
 
-def is_allowlisted(ip: str, extra_cidrs: list[str], protected_ips: set[str]) -> tuple[bool, str | None]:
-    """Internal/own/critical IPs are never a containment target. Returns (allowlisted, why)."""
+def is_allowlisted(ip: str, extra_cidrs: list[str], protected_ips: set[str],
+                   demo_blockable_cidrs: list[str] | tuple = ()) -> tuple[bool, str | None]:
+    """Internal/own/critical IPs are never a containment target. Returns (allowlisted, why).
+
+    demo_blockable_cidrs is a LAB-ONLY escape hatch (env SOAR_DEMO_BLOCKABLE_CIDRS, empty in
+    production): an IP inside one of these ranges is treated as blockable even though Python flags it
+    private/reserved — so a demo can use a documentation range (e.g. 198.51.100.0/24) instead of
+    borrowing someone's real public IP. It only ever RELAXES the allowlist for those exact ranges;
+    agent/manager IPs stay protected regardless (checked below), and it is unset in any real tenant."""
     try:
         addr = ipaddress.ip_address(ip)
     except ValueError:
@@ -33,6 +40,12 @@ def is_allowlisted(ip: str, extra_cidrs: list[str], protected_ips: set[str]) -> 
         return True, "unparseable_ip"
     if ip in protected_ips:
         return True, "manager_or_agent_ip"
+    for cidr in demo_blockable_cidrs:               # lab-only: let a documentation range be blockable
+        try:
+            if addr in ipaddress.ip_network(cidr, strict=False):
+                return False, None
+        except ValueError:
+            continue
     if addr.is_private:
         return True, "rfc1918_internal"
     if addr.is_loopback:
@@ -62,10 +75,11 @@ def anti_spoof_ok(observations: int, ti_confirmed: bool) -> bool:
 
 def guard(ip: str, *, global_kill: bool, tenant_kill: bool, breaker_tripped: bool,
           allow_cidrs: list[str], protected_ips: set[str], trusted_field: bool, observations: int,
-          ti_confirmed: bool, actions_last_hour: int, rate_limit: int) -> Decision:
+          ti_confirmed: bool, actions_last_hour: int, rate_limit: int,
+          demo_blockable_cidrs: list[str] | tuple = ()) -> Decision:
     if global_kill or tenant_kill:
         return Decision(False, "kill_switch")
-    allow, why = is_allowlisted(ip, allow_cidrs, protected_ips)
+    allow, why = is_allowlisted(ip, allow_cidrs, protected_ips, demo_blockable_cidrs)
     if allow:
         return Decision(False, f"allowlist:{why}")
     # Provenance first: the IP must have reached us through a network-layer decoder field, never from
@@ -93,6 +107,9 @@ if __name__ == "__main__":  # self-check
     assert is_allowlisted("8.8.8.8", [], set())[0] is False            # public attacker: blockable
     assert is_allowlisted("8.8.8.8", [], {"8.8.8.8"})[0] is True       # an agent's own IP
     assert is_allowlisted("203.0.113.9", ["203.0.113.0/24"], set())[0] is True  # admin allowlist
+    # lab-only override: a documentation range becomes blockable (but agent IPs stay protected)
+    assert is_allowlisted("198.51.100.7", [], set(), ["198.51.100.0/24"])[0] is False
+    assert is_allowlisted("198.51.100.7", [], {"198.51.100.7"}, ["198.51.100.0/24"])[0] is True
     assert anti_spoof_ok(1, False) is False                            # single forged observation, no TI
     assert anti_spoof_ok(1, True) is True                              # TI overrides
     assert anti_spoof_ok(2, False) is True                             # corroborated

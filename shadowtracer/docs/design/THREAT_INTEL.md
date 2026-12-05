@@ -1650,6 +1650,63 @@ owner` defined at compile, `--ignore-invalid-rules`); a scan is **~0.31 s** with
 the agent's own processes use ~58 MB, so a scan peaks ~132 MB, **within the 176 MB agent limit - the
 full set fits, no curated subset needed**.
 
+**RESOLVED — agent-side YARA genuinely runs on a lab agent (Phase 9 follow-up Part C, 2026-12-05).**
+A live VERIFY on the test tenant (agent 064, manager `shadowtracer-worker-test`) ran the whole chain
+and closed the three stacked gaps that had kept this "in progress":
+
+1. *Python script couldn't run on agents* (no python3). **Fixed earlier** (Phase 9 follow-up): the
+   scan is bash. Confirmed on 064 live.
+2. *Results were measured off-agent* (the EICAR match / 0.31 s figures came from a dev host, never a
+   live agent AR run). **Fixed:** the real `shadowtracer-yara-scan` now runs on agent 064 via `yr`
+   against the synced rule and matches `ShadowTracer_EICAR_Test`; the match line ships back and fires
+   **rule 110201 (level 12, ti_yara)** on the manager — verified end to end.
+3. *No rule distribution* (the repo's `shadowtracer/yara/` was empty; the "compiled 6.5 MB `.yarc`"
+   above was never actually shipped to an agent). **Fixed, and the distribution design is revised:**
+   - The ruleset lives in the repo at `shadowtracer/yara/shadowtracer.yar` as **source** (one curated
+     rule, `ShadowTracer_EICAR_Test`), **not a compiled `.yarc`**. Reasons the earlier compiled-`.yarc`
+     plan was dropped: the **manager has no `yr`** (nothing to compile with where the shared folder
+     lives), a `.yarc` is **not a portable artifact** across `yr` versions/arches, and source is tiny
+     and syncs cleanly through `merged.mg`. The agent's `yr` compiles the (tiny) source at scan time;
+     the scan script default is `/var/ossec/etc/shared/shadowtracer.yar` and it drops `-C`.
+   - Distribution is **Wazuh-native agent-group shared files**, as designed — but through a dedicated
+     **`shadowtracer-test`** group (not every agent): the manager entrypoint drops the repo rule into
+     `etc/shared/shadowtracer-test/` (bind-mounted read-only from `shadowtracer/yara`), and the agent
+     enrolls into that group (`ENROLL_GROUPS=shadowtracer-test`, `agent-auth -G`). remoted merges and
+     syncs it. **Proven live:** the rule arrived on 064 with an identical sha256 **without touching the
+     agent**, and a rule change on the manager propagated to 064 in ~20 s. Wazuh flattens group shared
+     files into the agent's `etc/shared/` (no subdir), so the synced path is flat.
+   - Curated-subset note: the "full signature-base fits in 176 MB" measurement still holds, but Part C
+     deliberately ships **one rule** (DRL/licence-clean, `LICENSE_INVENTORY.md`) — the shared folder is
+     synced to every agent in the group, so the set is kept minimal; third-party rules would be a
+     vetted subset with attribution recorded, not the whole base.
+
+4. *Fourth gap this VERIFY surfaced — the SOAR worker never acted on a YARA incident.* The
+   `builtin-malware-yara` playbook existed only for console display; `triggers.match()` emitted only
+   `block_ip`, the worker loop was entirely IP-centric (`rails.guard` treats every target as an IP),
+   and the matched **file path** isn't on the incident (it is in the alert's `data.file` in
+   ClickHouse). So `collect_evidence` / `quarantine_file` were never created — nothing reached the
+   console to approve. **Fixed:** `soar/malware.py` derives the quarantine target paths from ClickHouse
+   (rule 110201's `data.file`, mirroring `provenance.py`); `triggers.is_malware_yara()` gates the
+   lookup; `worker._process_malware_files()` records `collect_evidence` (read-only, auto-dispatched)
+   and `quarantine_file` (destructive + admin, always an approval request), outside the IP rails, with
+   the same asset-level / kill-switch / breaker / scope stops. **Proven live:** incident 496021 →
+   collect_evidence auto-ran on 064 (wrote the evidence snapshot) and quarantine_file was raised for
+   four-eyes approval.
+
+**From when YARA genuinely runs on agents:** commit of Phase 9 follow-up Part C (2026-12-05) —
+`shadowtracer/yara/shadowtracer.yar`, the `shadowtracer-test` group wiring in
+`deploy/lab/entrypoint-manager.sh` + `entrypoint-agent.sh` + `docker-compose.yml`, the scan-script
+source/path change, and the SOAR worker malware wiring (`soar/malware.py`, `soar/worker.py`,
+`soar/triggers.py`).
+
+**Lab-only trigger caveat (unchanged, documented above):** the 554/550→110200→execd hop still can't be
+shown via live FIM in this WSL2+Docker lab — `syscheckd` realtime delivers only for top-level
+`/root`,`/home`, and the scheduled scan reconciles the FIM DB here **without emitting** the 554/550
+diff alerts that 110200 keys on. The VERIFY therefore invoked the AR the way `execd` does (the rule
+110200/110201 logtest wiring is verified separately), which exercises every component except the
+inotify delivery — a kernel/container artifact, not a pipeline defect. A non-WSL host gets the live
+FIM trigger.
+
 ### A3 — CISA KEV + FIRST EPSS enrichment (DONE)
 
 `cve_enrich.py` refreshes CISA KEV (CC0, ~1,779 entries) daily and enriches any CVE id that appears

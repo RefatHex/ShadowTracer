@@ -223,6 +223,20 @@ if ! grep -q "shadowtracer-yara-scan" "$OSSEC_CONF"; then
     mv "${OSSEC_CONF}.tmp" "$OSSEC_CONF"
 fi
 
+# Phase 9 follow-up (THREAT_INTEL.md §10): distribute the ShadowTracer YARA ruleset via Wazuh native
+# centralized configuration. The rules live in a per-tenant agent group's shared folder; remoted
+# merges etc/shared/<group>/ into merged.mg and syncs it to every agent in the group - no manual
+# copying onto agents. The group dir must exist before authd accepts an agent enrolling with
+# -G shadowtracer-test (entrypoint-agent.sh), so this runs before control start. Idempotent: the
+# source is bind-mounted read-only from the repo (shadowtracer/yara) and re-copied each start.
+if [ -d /shadowtracer-yara ]; then
+    grp="${SHADOWTRACER_INSTALL_DIR}/etc/shared/shadowtracer-test"
+    mkdir -p "$grp"
+    cp -f /shadowtracer-yara/*.yar "$grp"/ 2>/dev/null || true
+    chown -R wazuh:wazuh "$grp" 2>/dev/null || true
+    chmod 660 "$grp"/*.yar 2>/dev/null || true
+fi
+
 "${SHADOWTRACER_INSTALL_DIR}/bin/shadowtracer-control" start
 
 exec tail -F "${SHADOWTRACER_INSTALL_DIR}/logs/ossec.log" "${SHADOWTRACER_INSTALL_DIR}/logs/cluster.log" "${SHADOWTRACER_INSTALL_DIR}/logs/api.log" 2>/dev/null

@@ -78,6 +78,9 @@ x-console-backend-env: &console-backend-env
   # map {tenant_key: {channel: {...}}}; NEVER stored in the DB. Empty = no channel configured.
   SOAR_CHANNEL_SECRETS: ${SOAR_CHANNEL_SECRETS:-}
   SOAR_CONSOLE_BASE: ${SOAR_CONSOLE_BASE:-}
+  # LAB-ONLY (never set in production): CIDRs the SOAR worker may treat as blockable despite Python
+  # flagging them private/reserved, so a demo uses a documentation range (198.51.100.0/24) not a real IP.
+  SOAR_DEMO_BLOCKABLE_CIDRS: ${SOAR_DEMO_BLOCKABLE_CIDRS:-}
   # Phase 7.5: the Similar-past-incidents API queries Qdrant by the incident's stored vector.
   QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
   KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -372,6 +375,7 @@ services:
       - ./entrypoint-manager.sh:/entrypoint.sh:ro
       - ./healthcheck-manager.sh:/healthcheck.sh:ro
       - ../../shadowtracer/intel/integrations:/shadowtracer-integrations:ro   # 6.3 VirusTotal spooler
+      - ../../shadowtracer/yara:/shadowtracer-yara:ro   # Phase 9: YARA ruleset -> shadowtracer-test group
       # Agent registrations survive recreation (client.keys, global.db, per-agent dbs, rids),
       # as in the official wazuh-docker volumes; also the TI lists/rules in etc.
       - worker-test-etc:${SHADOWTRACER_INSTALL_DIR:-/var/ossec}/etc
@@ -483,6 +487,9 @@ services:
       # only there, never in the main tenant's client.keys.
       MANAGER_ENROLL_HOST: shadowtracer-worker-test
       ENROLL_PASSWORD: ${TEST_ENROLL_PASSWORD:?set TEST_ENROLL_PASSWORD in deploy/lab/.env}
+      # Phase 9 follow-up (THREAT_INTEL.md §10): enroll into the shadowtracer-test group so the
+      # manager syncs the YARA ruleset (etc/shared/shadowtracer-test/shadowtracer.yar) to this agent.
+      ENROLL_GROUPS: shadowtracer-test
     volumes: &agent-config-mounts
       - ./entrypoint-agent.sh:/entrypoint.sh:ro
       - ./healthcheck-agent.sh:/healthcheck.sh:ro

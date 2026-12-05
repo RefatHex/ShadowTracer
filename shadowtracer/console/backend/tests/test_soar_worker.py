@@ -41,7 +41,7 @@ def _mk_incident(db, *, tenant_key=TK, source_ips, updated_at=NOW, sources=2, ti
             ti_confidence, updated_at)
         VALUES (:t, :ck, 'source_ip', '001', :now, :now, 'open', :ips, '{5710}', :rg, :mitre, :ti, :upd)
         RETURNING id"""), {
-        "t": tenant_key, "ck": f"ck-{source_ips[0]}", "now": NOW, "ips": list(source_ips),
+        "t": tenant_key, "ck": f"ck-{source_ips[0] if source_ips else rule_groups[0]}", "now": NOW, "ips": list(source_ips),
         "rg": list(rule_groups), "mitre": list(mitre), "ti": ti, "upd": updated_at}).scalar()
     for i in range(sources):
         db.execute(text("""INSERT INTO incident_alerts (incident_id, tenant_key, node, alert_id, alert_time)
@@ -141,19 +141,29 @@ def test_scope_limit_trips_breaker_and_caps_targets(db, sf):
     assert tripped["circuit_breaker_tripped"] and tripped["circuit_breaker_reason"] == "scope_limit"
 
 
-def test_auto_mode_with_two_signals_auto_approves(db, sf):
+def test_auto_mode_with_two_signals_auto_executes(db, sf, monkeypatch):
     # Promoted playbook in auto: an incident that clears the confidence gate (rule + TI = 2 signals)
-    # is approved with no human (approved_by='auto').
+    # on a 'full' asset is DISPATCHED with no human — through the same execute_action the approve path
+    # uses — and recorded 'executed'/approved_by='auto'. (Regression: the worker used to record
+    # 'approved' and never dispatch, so an auto block never reached the agent.)
+    from app import wazuh_api
+    from app.soar import actions as actions_mod
     insert_tenant(db, TK)
     db.execute(text("INSERT INTO soar_playbooks (tenant_key, playbook_key, mode) "
                     "VALUES (:t, 'builtin-ti-malicious-ip', 'auto')"), {"t": TK})
     db.execute(text("INSERT INTO soar_asset_levels (tenant_key, scope_type, scope_value, level) "
                     "VALUES (:t, 'agent', '001', 'full')"), {"t": TK})   # auto needs a 'full' asset
     db.commit()
+    calls = []
+    monkeypatch.setattr(wazuh_api, "endpoints", lambda: {TK: "https://mgr:55000"})
+    monkeypatch.setattr(actions_mod, "apply_action",
+                        lambda at, base, aid, tgt, ttl_seconds=None: calls.append((at, base, aid, tgt, ttl_seconds)))
     iid = _mk_incident(db, source_ips=["8.8.8.8"], ti=90)
     worker.poll_once(sf, protected_ips_fn=lambda t: set(), blockable_ips_fn=TRUSTF, now=NOW)
     a = _actions(db, iid)[0]
-    assert a["status"] == "approved" and a["mode"] == "auto" and a["approved_by"] == "auto"
+    assert a["status"] == "executed" and a["mode"] == "auto" and a["approved_by"] == "auto"
+    assert a["executed_by"] == "auto" and a["executed_at"] is not None
+    assert calls == [("block_ip", "https://mgr:55000", "001", "8.8.8.8", a["block_seconds"])]
 
 
 def test_auto_mode_with_single_signal_downgrades_to_approval(db, sf):
@@ -246,6 +256,46 @@ def test_repeat_offender_escalates_duration(db, sf):
     a = [x for x in _actions(db, iid) if x["status"] == "requested"][0]
     assert a["block_seconds"] == 21600                                   # 2nd offense -> 6h (schedule[1])
     assert any(s["type"] == "repeat_offender" for s in a["signals"])
+
+
+def test_malware_yara_collect_auto_quarantine_approval(db, sf, monkeypatch):
+    # A YARA incident (ti_yara) acts on the matched FILE path, not an IP: collect_evidence is
+    # read-only and auto-dispatched (no human); quarantine_file is destructive + admin and recorded
+    # 'requested' (a human approves it in the console). Targets come from the malware file lookup,
+    # not triggers.match — so a YARA incident with no source IP still produces both actions.
+    from app import wazuh_api
+    from app.soar import actions as actions_mod
+    insert_tenant(db, TK)
+    calls = []
+    monkeypatch.setattr(wazuh_api, "endpoints", lambda: {TK: "https://mgr:55000"})
+    monkeypatch.setattr(actions_mod, "apply_action",
+                        lambda at, base, aid, tgt, ttl_seconds=None: calls.append((at, base, aid, tgt, ttl_seconds)))
+    iid = _mk_incident(db, source_ips=[], rule_groups=("ossec", "syscheck", "ti_high", "ti_yara"))
+    worker.poll_once(sf, protected_ips_fn=lambda t: set(), blockable_ips_fn=TRUSTF,
+                     malware_files_fn=lambda tk, aids: {"/root/downloads/eicar.com"}, now=NOW)
+    acts = {a["action_type"]: a for a in _actions(db, iid)}
+    assert set(acts) == {"collect_evidence", "quarantine_file"}
+    ce = acts["collect_evidence"]
+    assert ce["status"] == "executed" and ce["mode"] == "auto" and ce["approved_by"] == "auto"
+    qf = acts["quarantine_file"]
+    assert qf["status"] == "requested" and qf["mode"] == "approval" and qf["approved_by"] is None
+    assert qf["target"] == "/root/downloads/eicar.com" and qf["block_seconds"] is None
+    # only collect_evidence dispatched (quarantine waits for approval)
+    assert calls == [("collect_evidence", "https://mgr:55000", "001", "/root/downloads/eicar.com", None)]
+
+
+def test_malware_yara_asset_none_refuses_both(db, sf):
+    # A 'none' asset is never contained — both malware steps are refused, nothing dispatched.
+    insert_tenant(db, TK)
+    db.execute(text("INSERT INTO soar_asset_levels (tenant_key, scope_type, scope_value, level) "
+                    "VALUES (:t, 'agent', '001', 'none')"), {"t": TK})
+    db.commit()
+    iid = _mk_incident(db, source_ips=[], rule_groups=("syscheck", "ti_yara"))
+    worker.poll_once(sf, protected_ips_fn=lambda t: set(), blockable_ips_fn=TRUSTF,
+                     malware_files_fn=lambda tk, aids: {"/root/downloads/eicar.com"}, now=NOW)
+    acts = _actions(db, iid)
+    assert len(acts) == 2 and all(a["status"] == "refused" and a["refuse_reason"] == "asset_level_none"
+                                  for a in acts)
 
 
 def test_provenance_untrusted_field_refused(db, sf):

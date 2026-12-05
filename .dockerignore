@@ -29,6 +29,7 @@ deploy/lab/haproxy.cfg
 
 # Runtime-only: alerts.json bind mounts for Phase 3's shipper, created by
 # docker compose at container start, never part of the image.
+deploy/lab/alerts-master/
 deploy/lab/alerts-worker1/
 deploy/lab/alerts-worker2/
 deploy/lab/alerts-worker-test/

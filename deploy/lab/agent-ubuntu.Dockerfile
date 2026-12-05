@@ -67,9 +67,10 @@ RUN curl -fsSL -o /tmp/osquery.deb \
         https://github.com/osquery/osquery/releases/download/5.23.1/osquery_5.23.1-1.linux_amd64.deb && \
     dpkg -i /tmp/osquery.deb && rm /tmp/osquery.deb
 
-# Phase 6.5 A2: YARA-X CLI (Apache-2.0/MIT, VirusTotal/yara-x), pinned. The image holds only the
-# binary; the compiled YARA rules are distributed from the manager via Wazuh agent-group shared
-# files (docs/design/THREAT_INTEL.md §10), so rules update without rebuilding the agent image.
+# Phase 6.5 A2: YARA-X CLI (BSD-3-Clause, VirusTotal/yara-x — verified 2026-11-26 from the repo
+# LICENSE / GitHub licence API), pinned. The image holds only the binary; the YARA rules (source .yar,
+# compiled by yr at scan time) are distributed from the manager via Wazuh agent-group shared files
+# (docs/design/THREAT_INTEL.md §10 A2).
 ARG YARAX_VERSION=1.23.0
 RUN curl -fsSL -o /tmp/yarax.tar.gz \
         "https://github.com/VirusTotal/yara-x/releases/download/v${YARAX_VERSION}/yara-x-v${YARAX_VERSION}-x86_64-unknown-linux-gnu.tar.gz" && \
@@ -83,10 +84,16 @@ RUN sed -i "s|^USER_DIR=.*|USER_DIR=\"${INSTALL_DIR}\"|" /wazuh/etc/preloaded-va
 
 RUN cd /wazuh && ./install.sh
 
-# Phase 6.5 A2: the YARA-X active-response scan script (stdlib python3). The compiled YARA
-# rules it loads are NOT in the image - they arrive via Wazuh agent-group shared files.
-COPY shadowtracer/intel/active_response/shadowtracer-yara-scan "${INSTALL_DIR}/active-response/bin/shadowtracer-yara-scan"
-RUN chmod 750 "${INSTALL_DIR}/active-response/bin/shadowtracer-yara-scan"
+# Phase 6.5 A2 / Phase 9: the ShadowTracer active-response scripts (bash — agents have no python3).
+# yara-scan loads source YARA rules distributed via Wazuh agent-group shared files (not in image);
+# the SOAR scripts (fw-drop/disable-account/quarantine/collect-evidence) are self-contained.
+COPY shadowtracer/intel/active_response/shadowtracer-yara-scan \
+     shadowtracer/intel/active_response/shadowtracer-fw-drop \
+     shadowtracer/intel/active_response/shadowtracer-disable-account \
+     shadowtracer/intel/active_response/shadowtracer-quarantine \
+     shadowtracer/intel/active_response/shadowtracer-collect-evidence \
+     "${INSTALL_DIR}/active-response/bin/"
+RUN chmod 750 "${INSTALL_DIR}"/active-response/bin/shadowtracer-*
 
 # Throwaway sshd, for step 3.5 (brute force) and step 3.10 (active response
 # disable-account test uses a throwaway user "sttest")

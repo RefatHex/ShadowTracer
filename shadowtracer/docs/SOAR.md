@@ -376,6 +376,17 @@ Commits (a)–(f) are the backend-complete milestone agreed with the owner.
 > host port 5432, blocking the lab's Docker Postgres; cleared by stopping the Windows service, after
 > which Postgres reattached to the lab network and the suite ran clean.
 
+**Demo network / blockable ranges.** The lab's rails correctly refuse to block internal IPs, so the
+live demo puts the attacker + victim on an isolated Docker bridge segment with a *public-looking*
+source so the block is real. The first run used `45.33.32.0/24` — which is **real public address
+space** (`scanme.nmap.org` lives there). The segment is a Docker bridge that **never routes out** (the
+`45.33.32.x` addresses are local to the bridge; blocking one only touches lab traffic, never the real
+host), so there is no functional risk — but to avoid borrowing someone's real IP at all, there is now
+a **lab-only** setting `SOAR_DEMO_BLOCKABLE_CIDRS` (`rails.is_allowlisted` / worker): it lets a
+documentation range (e.g. `198.51.100.0/24`, TEST-NET-2) count as blockable despite Python flagging it
+private, while agent/manager IPs stay protected. It is empty in production; future demos should set it
+and use TEST-NET-2 instead of `45.33.32.0/24`.
+
 ## 13. Build log — follow-up Part B: console pages
 
 One **SOAR** nav tab (`SoarPage.tsx`) with five sub-tabs, analyst/admin-gated to match the API, plus a
@@ -457,7 +468,33 @@ see THREAT_INTEL.md §A2 for why the agent YARA never ran) and the SOAR code are
 matrix + screenshot land once the lab is healthy. `docs/report/9-soar.png` is still the mocked render
 until then.
 
-**Not yet done:** the console pages (Part B) and the live-lab VERIFY matrix (Part C) — which first
-needs **re-enrolling agent-ubuntu-1 (NET_ADMIN) into the test tenant**. **Windows netsh/route-null
-stay plan-only** until the VMs exist. No containment is driven by the LLM agent or a model score
-alone; nothing runs on the hot path; the SOAR worker is a single light poller (~160 MB).
+### Full end-to-end live VERIFY (2026-12-05, agent 064, test tenant)
+
+Lab recovered (clean Docker reset); agent re-enrolled as **064**. Ran the whole motion live:
+
+| scenario | result |
+|---|---|
+| Human four-eyes approval loop | attacker brute force `45.33.32.50` → incident → worker `block_ip` **requested** → approved in console as `approver@test.lab` (≠ owner) → **`-A INPUT -s 45.33.32.50 -j DROP`** on 064 → attacker SSH **timed out** |
+| Undo restores | console **Undo** → `reverse_block` → DROP gone → attacker SSH back to `Permission denied` (reaches sshd) |
+| Shadow → promotion | shadow dry-run recorded (blocked nothing); escalated verdict → earned-autonomy gate cleared → playbook promoted to **auto** |
+| Confidence gate holds weak evidence | a lone brute (1 signal: `rule_match`) under an **auto** playbook + **full** asset was still routed to **approval** — the gate refusing to auto-act on a single signal (not a failure) |
+| **Auto-execute (2 signals)** | brute from a TI-flagged IP → `rule_match` + `ti_hit` (conf 60) → **auto-executed with no human**, DROP on 064, attacker locked out; **MTTC 0.04 s** vs **~2250 s** for the human-approval run |
+| **EICAR → YARA → SOAR → quarantine → undo** | EICAR dropped on 064 (`/root/downloads/eicar.com`) → `shadowtracer-yara-scan` scans it against the **manager-synced** rule (Wazuh agent-group shared file — nothing copied onto the agent) → match → rule **110201** → incident **496022** → worker **auto-dispatched `collect_evidence`** (read-only) + recorded **`quarantine_file` `requested`** → approved in console as `approver@test.lab` → file moved to `/var/ossec/quarantine/<sha256>` + sha256/path manifest → console **Undo** → `restore` put it back (content/path/sha256 identical; restored perms come back `0600`) |
+
+**Bug found and fixed during this VERIFY.** The worker *decided* auto (`status='approved', approved_by='auto'`) but **never dispatched** it — `apply_action` was wired only into the console approve path (`approvals.approve`), with no executor for auto-approved actions, so an auto block never reached the agent (no auto action had ever reached `executed`). Fix: extracted the dispatch into **`approvals.execute_action`** (shared by the human approve path and the worker); the worker now calls it when `_resolve` yields the auto outcome, recording `executed`/`failed` exactly like a human approval. Regression test: `test_soar_worker.py::test_auto_mode_with_two_signals_auto_executes`.
+
+**Lab-only IOC (auto demo).** A real 2nd signal was needed for auto; `known_repeat` is unavailable to the live decision (fingerprint/`prior_occurrences` are written by the *closer* at close time, but the worker gates on *open* incidents). So `45.33.32.50` was added as a **clearly-labelled `lab-test` source IOC, test tenant only** (`deploy/lab/inject-lab-ioc.sh`): trust 0.6 × source_confidence 1.0 → confidence **60** (counts as `ti_hit`; below 75 so it keeps firing `builtin-ssh-brute-force`). **Never added to any real feed (Spamhaus/Feodo/OTX).** Removed after the demo with `deploy/lab/remove-lab-ioc.sh`.
+
+**YARA trigger caveat (lab platform, not a code gap).** The rows above exercise the whole chain
+*except* the FIM-event→AR inotify hop: on this WSL2 host `syscheckd` realtime delivers only for
+top-level `/root`,`/home` and the scheduled scan silently reconciles the FIM DB without emitting a
+550/554 diff, so the manager can't fire the AR off a live FIM event here. The AR was therefore invoked
+exactly as execd does (the alert JSON on stdin) — everything downstream of that hop (scan against the
+synced rule → 110201 → incident → worker → quarantine → undo) is genuinely live. See THREAT_INTEL.md
+§A2 for the full history (three stacked gaps: Python AR, off-agent results, no rule distribution — all
+fixed) and the commit from which agent-side YARA genuinely runs.
+
+**Still plan-only:** the full attacker-container→FIM→AR motion as one unattended inotify-driven loop
+(above caveat), and **Windows netsh/route-null** actions until the VMs exist. No containment is driven
+by the LLM agent or a model score alone; nothing runs on the hot path; the SOAR worker is a single
+light poller (~160 MB). Part A (backend) and Part B (console pages) are committed.

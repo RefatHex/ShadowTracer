@@ -12,7 +12,10 @@
 # files.
 set -u
 YR="${ST_YARA_BIN:-/usr/local/bin/yr}"; command -v "$YR" >/dev/null 2>&1 || YR=yr
-RULES="${ST_YARA_RULES:-/var/ossec/etc/shared/shadowtracer-yara/compiled.yarc}"
+# Source .yar synced from the manager's agent-group shared folder. Wazuh merges/unpacks group
+# shared files FLAT into the agent's /var/ossec/etc/shared/, so no subdir here. yr compiles the
+# (tiny) source at scan time — no compiled .yarc to ship, and nothing to install on the agent.
+RULES="${ST_YARA_RULES:-/var/ossec/etc/shared/shadowtracer.yar}"
 OUT="${ST_YARA_LOG:-/var/ossec/logs/shadowtracer-yara.log}"
 SIZE_CAP="${ST_YARA_SIZE_CAP:-33554432}"
 TIMEOUT="${ST_YARA_TIMEOUT:-60}"
@@ -43,10 +46,10 @@ fi
 [ "$(stat -c %s "$PATH_" 2>/dev/null || echo 0)" -gt "$SIZE_CAP" ] && { emit "$(base "$actual" no_match)}"; exit 0; }
 
 # scan: yr prints "<namespace>:<rule> <file>" per match on stdout
-matches=$(nice -n 10 timeout "$((TIMEOUT + 15))" "$YR" scan -C --cpu-limit "$CPU_LIMIT" "$RULES" "$PATH_" 2>/dev/null \
+matches=$(nice -n 10 timeout "$((TIMEOUT + 15))" "$YR" scan --cpu-limit "$CPU_LIMIT" "$RULES" "$PATH_" 2>/dev/null \
   | awk '{print $1}' | awk -F: '{print $NF}' | sort -u)
 if [ -z "$matches" ]; then emit "$(base "$actual" no_match)}"; exit 0; fi
 printf '%s\n' "$matches" | while read -r rule; do
-  [ -n "$rule" ] && emit "$(base "$actual" match),\"yara_rule\":\"$rule\",\"attribution\":\"YARA rule authors (DRL 1.1 / GPL-2); see rule\"}"
+  [ -n "$rule" ] && emit "$(base "$actual" match),\"yara_rule\":\"$rule\",\"attribution\":\"see rule meta.author (ShadowTracer ruleset; DRL 1.1 attribution applies only if third-party rules are added)\"}"
 done
 exit 0

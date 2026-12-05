@@ -1,8 +1,11 @@
 """SOAR worker (Phase 9 (a)): off the hot path, polls open incidents from Postgres, runs the
 confidence gate and safety rails, and records every intended/taken containment action in
-soar_actions, audited. It executes nothing yet — an allowed action is recorded status='requested'
-(mode='approval'); approval/execution (c) and shadow/auto (b) layer on top. A refused action
-(kill switch / allowlist / anti-spoof) is recorded status='refused' with the reason.
+soar_actions, audited. An action in an approval-mode/asset path is recorded status='requested'
+(a human approves it via the console, which dispatches it); a shadow action is recorded and executes
+nothing; an auto action (auto playbook + 'full' asset + passing gate + no rail downgrade) is
+dispatched here and now via approvals.execute_action — the same dispatch the human path uses, with no
+human in the loop. A refused action (kill switch / allowlist / anti-spoof) is recorded status='refused'
+with the reason.
 
 Polling cannot miss a row: each poll re-reads an OVERLAP window behind the stored (updated_at, id)
 cursor, so an incident whose transaction commits with an updated_at earlier than the cursor is still
@@ -22,8 +25,8 @@ from .. import audit, wazuh_api
 from ..config import load_settings
 from ..db import make_session_factory
 from ..models import incident_alerts, incidents, tenants
-from . import (actions, assets, earned_autonomy, gate, notify, playbooks, provenance,
-               rails, repeat_offender, triggers)
+from . import (actions, approvals, assets, earned_autonomy, gate, malware, notify, playbooks,
+               provenance, rails, repeat_offender, triggers)
 from .models import (soar_actions, soar_allowlist, soar_global_settings,
                      soar_tenant_settings, soar_worker_state)
 
@@ -31,6 +34,9 @@ log = logging.getLogger("soar.worker")
 
 OVERLAP = datetime.timedelta(seconds=int(os.environ.get("SOAR_POLL_OVERLAP_SECONDS", "120")))
 POLL_INTERVAL = int(os.environ.get("SOAR_POLL_INTERVAL_SECONDS", "30"))
+# LAB-ONLY (empty in production): ranges a demo may treat as blockable despite Python flagging them
+# private/reserved, so a demo uses a documentation range (198.51.100.0/24) not someone's real IP.
+DEMO_BLOCKABLE_CIDRS = [c.strip() for c in os.environ.get("SOAR_DEMO_BLOCKABLE_CIDRS", "").split(",") if c.strip()]
 TI_MIN = gate.TI_MIN_CONFIDENCE
 
 _TENANT_ID: dict[str, int] = {}
@@ -126,22 +132,25 @@ def _resolve(pb_mode: str, asset_level: str, gate_passed: bool, decision) -> tup
 
 
 def _record_action(db, *, tenant_key, incident_id, playbook_key, action_type, target, agent_id,
-                   mode, status, signals, refuse_reason, block_seconds, approved_by=None) -> bool:
-    """Idempotent insert. Returns True if a new row was created (so the caller audits once)."""
+                   mode, status, signals, refuse_reason, block_seconds, approved_by=None) -> int | None:
+    """Idempotent insert. Returns the new row's id if one was created (so the caller audits once and,
+    for an auto-approved action, can dispatch it), or None on an idempotent no-op."""
     stmt = pg_insert(soar_actions).values(
         tenant_key=tenant_key, incident_id=incident_id, playbook_key=playbook_key,
         action_type=action_type, target=target, agent_id=agent_id, mode=mode, status=status,
         signals=signals, refuse_reason=refuse_reason, block_seconds=block_seconds,
         approved_by=approved_by,
     ).on_conflict_do_nothing(constraint="soar_actions_idempotent").returning(soar_actions.c.id)
-    return db.execute(stmt).first() is not None
+    row = db.execute(stmt).first()
+    return row[0] if row else None
 
 
 def process_incident(db, inc: dict, now: datetime.datetime, protected_ips: set[str],
-                     trusted_ips: set[str]) -> None:
+                     trusted_ips: set[str], malware_files: set[str] | None = None) -> None:
     tenant_key = inc["tenant_key"]
     plays = triggers.match(inc)
-    if not plays:
+    malware_files = malware_files or set()
+    if not plays and not malware_files:
         return
 
     st = _tenant_settings(db, tenant_key)
@@ -180,7 +189,8 @@ def process_incident(db, inc: dict, now: datetime.datetime, protected_ips: set[s
                 breaker_tripped=st["circuit_breaker_tripped"], allow_cidrs=allow_cidrs,
                 protected_ips=protected_ips, trusted_field=(ip in trusted_ips),
                 observations=observations, ti_confirmed=ti_confirmed,
-                actions_last_hour=actions_last_hour, rate_limit=st["rate_limit_per_hour"])
+                actions_last_hour=actions_last_hour, rate_limit=st["rate_limit_per_hour"],
+                demo_blockable_cidrs=DEMO_BLOCKABLE_CIDRS)
 
             if not decision.allowed:
                 if _record_action(db, tenant_key=tenant_key, incident_id=inc["id"],
@@ -211,13 +221,85 @@ def process_incident(db, inc: dict, now: datetime.datetime, protected_ips: set[s
                     pb_block, st["block_default_seconds"], st["block_max_seconds"])
             signals_for_row = action_signals
             status, mode_rec, approved_by, event = _resolve(pb_mode, level, gate_passed, decision)
-            if _record_action(db, tenant_key=tenant_key, incident_id=inc["id"],
+            action_id = _record_action(db, tenant_key=tenant_key, incident_id=inc["id"],
                               playbook_key=playbook_key, action_type=action_type, target=ip,
                               agent_id=inc.get("agent_id"), mode=mode_rec, status=status,
                               signals=signals_for_row, refuse_reason=None, block_seconds=block_seconds,
-                              approved_by=approved_by):
+                              approved_by=approved_by)
+            if action_id:
                 _audit(db, tenant_key, event, f"{action_type}:{ip}", status)
                 if status == "requested":                    # escalate: an approval is needed
+                    ctx = notify.incident_ctx(db, tenant_key, inc["id"])
+                    ctx.update({"action": action_type, "action_status": "requested"})
+                    notify.notify_safe(db, tenant_key, "approval_needed", ctx, ctx.get("severity") or 0)
+                elif status == "approved":                   # auto: no human in the loop — dispatch now
+                    act = {"id": action_id, "action_type": action_type, "target": ip,
+                           "agent_id": inc.get("agent_id"), "block_seconds": block_seconds,
+                           "incident_id": inc["id"]}
+                    try:
+                        approvals.execute_action(db, tenant_key, _tenant_id(db, tenant_key), act, "auto")
+                    except approvals.ApprovalError as e:     # keep the 'failed' row; never stall the poll
+                        log.warning("soar: auto-dispatch failed for action %s: %s", action_id, e.message)
+
+    if malware_files:
+        _process_malware_files(db, inc, sorted(malware_files), now, st, gkill, level, signals)
+
+
+def _process_malware_files(db, inc: dict, files: list[str], now: datetime.datetime, st: dict,
+                           gkill: bool, level: str, signals: list) -> None:
+    """The malware / YARA playbook acts on file paths, not IPs, so it skips the IP safety rails
+    (allowlist / RFC1918 / anti-spoof): the two step modes are fixed by design — collect_evidence is
+    read-only and runs auto; quarantine_file is destructive + admin and always needs approval (a human
+    approves it in the console, which dispatches it). The only pre-checks that apply to a file target
+    are the same hard stops the IP path honours: an unmanaged asset ('none'), the kill switch, and the
+    circuit breaker. Idempotent per (incident, action_type, path), so re-polling a YARA incident never
+    re-quarantines."""
+    tenant_key = inc["tenant_key"]
+    pb = "builtin-malware-yara"
+    agent = inc.get("agent_id")
+
+    scope = st["scope_limit_per_run"]
+    if len(files) > scope:                               # too many files at once -> trip, cap
+        if not st["circuit_breaker_tripped"]:
+            _trip_breaker(db, tenant_key, "scope_limit", now)
+            st["circuit_breaker_tripped"] = True
+        files = files[:scope]
+
+    refuse = ("asset_level_none" if level == "none"
+              else "kill_switch" if (gkill or st["kill_switch"])
+              else "circuit_breaker" if st["circuit_breaker_tripped"]
+              else None)
+
+    # (action_type, auto): collect_evidence auto (read-only), quarantine_file approval (destructive).
+    for path in files:
+        for action_type, auto in (("collect_evidence", True), ("quarantine_file", False)):
+            if refuse:
+                if _record_action(db, tenant_key=tenant_key, incident_id=inc["id"], playbook_key=pb,
+                                  action_type=action_type, target=path, agent_id=agent, mode="approval",
+                                  status="refused", signals=signals, refuse_reason=refuse,
+                                  block_seconds=None, approved_by=None):
+                    _audit(db, tenant_key, "soar.refused", f"{action_type}:{path} ({refuse})", "refused")
+                continue
+            if auto:                                     # collect_evidence -> dispatch now (no human)
+                aid = _record_action(db, tenant_key=tenant_key, incident_id=inc["id"], playbook_key=pb,
+                                    action_type=action_type, target=path, agent_id=agent, mode="auto",
+                                    status="approved", signals=signals, refuse_reason=None,
+                                    block_seconds=None, approved_by="auto")
+                if aid:
+                    _audit(db, tenant_key, "soar.auto_approved", f"{action_type}:{path}", "approved")
+                    act = {"id": aid, "action_type": action_type, "target": path,
+                           "agent_id": agent, "block_seconds": None, "incident_id": inc["id"]}
+                    try:
+                        approvals.execute_action(db, tenant_key, _tenant_id(db, tenant_key), act, "auto")
+                    except approvals.ApprovalError as e:
+                        log.warning("soar: auto-dispatch failed for action %s: %s", aid, e.message)
+            else:                                        # quarantine_file -> await console approval
+                aid = _record_action(db, tenant_key=tenant_key, incident_id=inc["id"], playbook_key=pb,
+                                    action_type=action_type, target=path, agent_id=agent, mode="approval",
+                                    status="requested", signals=signals, refuse_reason=None,
+                                    block_seconds=None, approved_by=None)
+                if aid:
+                    _audit(db, tenant_key, "soar.requested", f"{action_type}:{path}", "requested")
                     ctx = notify.incident_ctx(db, tenant_key, inc["id"])
                     ctx.update({"action": action_type, "action_status": "requested"})
                     notify.notify_safe(db, tenant_key, "approval_needed", ctx, ctx.get("severity") or 0)
@@ -285,7 +367,7 @@ def _notify_incident_opened(db, inc: dict) -> None:
 
 
 def poll_once(session_factory, *, protected_ips_fn=default_protected_ips,
-              blockable_ips_fn=None, now=None) -> int:
+              blockable_ips_fn=None, malware_files_fn=None, now=None) -> int:
     """One poll cycle. Returns the number of incidents examined. Exactly-once processing is the
     idempotency constraint's job, not the cursor's — the overlap re-read is deliberately at-least-once.
     blockable_ips_fn(tenant_key, alert_ids) -> set of IPs that reached us through a trusted network
@@ -293,6 +375,8 @@ def poll_once(session_factory, *, protected_ips_fn=default_protected_ips,
     now = now or _utcnow()
     if blockable_ips_fn is None:
         blockable_ips_fn = provenance.make_default_fn(load_settings())
+    if malware_files_fn is None:
+        malware_files_fn = malware.make_default_fn(load_settings())
     examined = 0
     with session_factory() as db:
         expire_stale(db, now)
@@ -312,8 +396,10 @@ def poll_once(session_factory, *, protected_ips_fn=default_protected_ips,
                 ip_cache[tk] = protected_ips_fn(tk)
             try:
                 _notify_incident_opened(db, dict(inc))
-                trusted = blockable_ips_fn(tk, _alert_ids(db, inc["id"]))
-                process_incident(db, dict(inc), now, ip_cache[tk], trusted)
+                alert_ids = _alert_ids(db, inc["id"])
+                trusted = blockable_ips_fn(tk, alert_ids)
+                files = malware_files_fn(tk, alert_ids) if triggers.is_malware_yara(dict(inc)) else set()
+                process_incident(db, dict(inc), now, ip_cache[tk], trusted, files)
             except Exception:                       # one bad incident never stalls the poll
                 log.exception("soar: failed to process incident %s", inc["id"])
                 db.rollback()
@@ -336,10 +422,11 @@ def run() -> None:
     settings = load_settings()
     sf = make_session_factory(settings)
     blockable = provenance.make_default_fn(settings)         # built once, reused each poll
+    malware_fn = malware.make_default_fn(settings)
     log.info("soar worker started (poll %ss, overlap %ss)", POLL_INTERVAL, OVERLAP.total_seconds())
     while True:
         try:
-            n = poll_once(sf, blockable_ips_fn=blockable)
+            n = poll_once(sf, blockable_ips_fn=blockable, malware_files_fn=malware_fn)
             log.debug("soar poll examined %d incidents", n)
         except Exception:
             log.exception("soar poll cycle failed")
