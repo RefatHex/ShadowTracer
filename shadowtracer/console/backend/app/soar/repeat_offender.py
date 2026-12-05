@@ -21,6 +21,30 @@ def prior_block_count(db, tenant_key: str, ip: str, window_seconds: int,
     """), {"t": tenant_key, "ip": ip, "since": since}).scalar() or 0
 
 
+def prior_confirmed_offences(db, tenant_key: str, ip: str, window_seconds: int,
+                             now: datetime.datetime) -> list[int]:
+    """IDs of prior block_ip actions on this IP that make it a CONFIRMED repeat offender — the basis
+    for the `prior_confirmed_offence` gate signal. A prior counts only if ALL hold, so the signal can
+    never feed itself into a loop:
+      (a) a HUMAN approved it (approved_by set and not 'auto') — an auto block never confirms anything;
+      (b) it actually executed and (c) was not undone -> status in ('executed','expired') ('undone' is
+          excluded; a reversed block is not a confirmed offence);
+      (d) its incident was not later verdicted false_positive;
+      within the look-back window. Returns the ids (recorded on the new action for provenance)."""
+    since = now - datetime.timedelta(seconds=window_seconds)
+    rows = db.execute(text("""
+        SELECT a.id FROM soar_actions a
+        LEFT JOIN incidents i ON i.id = a.incident_id
+        WHERE a.tenant_key = :t AND a.action_type = 'block_ip' AND a.target = :ip
+          AND a.status IN ('executed','expired')
+          AND a.approved_by IS NOT NULL AND a.approved_by <> 'auto'
+          AND a.created_at >= :since
+          AND COALESCE(i.triage_status, '') <> 'false_positive'
+        ORDER BY a.id
+    """), {"t": tenant_key, "ip": ip, "since": since}).scalars().all()
+    return list(rows)
+
+
 def escalated_seconds(schedule: list[int], offense_count: int, cap: int) -> int:
     """offense_count is the number of PRIOR offenses (0 = first block). Pick schedule[count], clamped
     to the last step, then capped at the admin maximum."""

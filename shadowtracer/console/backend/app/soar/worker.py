@@ -215,12 +215,27 @@ def process_incident(db, inc: dict, now: datetime.datetime, protected_ips: set[s
                 if prior:
                     action_signals.append({"type": "repeat_offender",
                                            "detail": f"offense #{prior + 1} → {block_seconds}s", "counts": False})
+                # Phase 9 follow-up C: a confirmed repeat offender (prior HUMAN-approved, executed,
+                # not-undone, non-FP block on this IP within the window) is itself a COUNTING gate
+                # signal, so the 2nd visit auto-blocks on rule_match + prior_confirmed_offence — no
+                # lab IOC needed. Auto blocks never qualify, so one mistake can't keep re-arming itself.
+                confirmed = repeat_offender.prior_confirmed_offences(
+                    db, tenant_key, ip, window_seconds=st["confirmed_offence_window_seconds"], now=now)
+                if confirmed:
+                    action_signals.append({"type": "prior_confirmed_offence",
+                                           "detail": f"{len(confirmed)} prior human-approved block(s) on "
+                                                     f"this ip: action(s) {confirmed}",
+                                           "prior_action_ids": confirmed, "counts": True})
             else:
                 pb_block = playbooks.block_seconds_for(db, tenant_key, playbook_key, st["block_default_seconds"])
                 block_seconds = rails.clamp_block_seconds(
                     pb_block, st["block_default_seconds"], st["block_max_seconds"])
             signals_for_row = action_signals
-            status, mode_rec, approved_by, event = _resolve(pb_mode, level, gate_passed, decision)
+            # Per-IP gate: recomputed over action_signals so a per-IP counting signal
+            # (prior_confirmed_offence) can satisfy the gate for THIS ip; for every other action it is
+            # identical to the incident-level gate (no per-ip counting signal was added).
+            ip_gate_passed = sum(1 for s in action_signals if s.get("counts")) >= gate.MIN_SIGNALS
+            status, mode_rec, approved_by, event = _resolve(pb_mode, level, ip_gate_passed, decision)
             action_id = _record_action(db, tenant_key=tenant_key, incident_id=inc["id"],
                               playbook_key=playbook_key, action_type=action_type, target=ip,
                               agent_id=inc.get("agent_id"), mode=mode_rec, status=status,

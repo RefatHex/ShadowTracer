@@ -179,6 +179,97 @@ def test_auto_mode_with_single_signal_downgrades_to_approval(db, sf):
     assert a["status"] == "requested" and a["mode"] == "approval" and a["approved_by"] is None
 
 
+def _setup_auto(db):
+    """Promoted ssh-brute-force playbook in auto + a 'full' asset (auto needs both)."""
+    insert_tenant(db, TK)
+    db.execute(text("INSERT INTO soar_playbooks (tenant_key, playbook_key, mode) "
+                    "VALUES (:t, 'builtin-ssh-brute-force', 'auto')"), {"t": TK})
+    db.execute(text("INSERT INTO soar_asset_levels (tenant_key, scope_type, scope_value, level) "
+                    "VALUES (:t, 'agent', '001', 'full')"), {"t": TK})
+    db.commit()
+
+
+def _prior_block(db, ip, *, approved_by, status="executed", created_at=None, fp=False):
+    """Insert a prior closed incident + one block_ip action on `ip` (confirmed-offence history)."""
+    created_at = created_at or (NOW - datetime.timedelta(days=1))
+    iid = db.execute(text("""
+        INSERT INTO incidents (tenant_key, correlation_key, correlation_basis, agent_id,
+            first_seen, last_seen, state, triage_status, source_ips, rule_ids, rule_groups, updated_at)
+        VALUES (:t, :ck, 'source_ip', '001', :ca, :ca, 'closed', :ts, :ips, '{5710}',
+                '{authentication_failures}', :ca) RETURNING id"""), {
+        "t": TK, "ck": f"prior-{ip}-{created_at.isoformat()}",
+        "ts": "false_positive" if fp else "escalated", "ips": [ip], "ca": created_at}).scalar()
+    aid = db.execute(text("""
+        INSERT INTO soar_actions (tenant_key, incident_id, playbook_key, action_type, target,
+            agent_id, mode, status, approved_by, created_at)
+        VALUES (:t, :iid, 'builtin-ssh-brute-force', 'block_ip', :ip, '001', 'approval', :st, :ab, :ca)
+        RETURNING id"""), {
+        "t": TK, "iid": iid, "ip": ip, "st": status, "ab": approved_by, "ca": created_at}).scalar()
+    db.commit()
+    return aid
+
+
+def _block_action(db, iid):
+    return [x for x in _actions(db, iid) if x["action_type"] == "block_ip"][0]
+
+
+def test_prior_confirmed_offence_human_approved_counts_auto(db, sf, monkeypatch):
+    # A 2nd brute force from an IP a HUMAN previously blocked (executed, not undone, non-FP, in window)
+    # auto-blocks on rule_match + prior_confirmed_offence — no TI/IOC. The action records the prior id.
+    from app import wazuh_api
+    from app.soar import actions as actions_mod
+    _setup_auto(db)
+    prior = _prior_block(db, "8.8.8.8", approved_by="admin@test.lab", status="executed")
+    calls = []
+    monkeypatch.setattr(wazuh_api, "endpoints", lambda: {TK: "https://mgr:55000"})
+    monkeypatch.setattr(actions_mod, "apply_action",
+                        lambda at, base, aid, tgt, ttl_seconds=None: calls.append((at, tgt)))
+    iid = _mk_incident(db, source_ips=["8.8.8.8"], sources=3)        # incident carries only rule_match
+    worker.poll_once(sf, protected_ips_fn=lambda t: set(), blockable_ips_fn=TRUSTF, now=NOW)
+    a = _block_action(db, iid)
+    assert a["status"] == "executed" and a["mode"] == "auto" and a["approved_by"] == "auto"
+    sig = next(s for s in a["signals"] if s["type"] == "prior_confirmed_offence")
+    assert sig["counts"] is True and prior in sig["prior_action_ids"]
+    assert ("block_ip", "8.8.8.8") in calls
+
+
+def test_prior_auto_block_does_not_count(db, sf):
+    # An AUTO prior block must NOT confirm the offender — stops one mistake re-arming itself forever.
+    _setup_auto(db)
+    _prior_block(db, "8.8.8.8", approved_by="auto", status="executed")
+    iid = _mk_incident(db, source_ips=["8.8.8.8"], sources=3)
+    worker.poll_once(sf, protected_ips_fn=lambda t: set(), blockable_ips_fn=TRUSTF, now=NOW)
+    assert _block_action(db, iid)["status"] == "requested"
+
+
+def test_prior_undone_block_does_not_count(db, sf):
+    # A reversed (undone) prior block is not a confirmed offence.
+    _setup_auto(db)
+    _prior_block(db, "8.8.8.8", approved_by="admin@test.lab", status="undone")
+    iid = _mk_incident(db, source_ips=["8.8.8.8"], sources=3)
+    worker.poll_once(sf, protected_ips_fn=lambda t: set(), blockable_ips_fn=TRUSTF, now=NOW)
+    assert _block_action(db, iid)["status"] == "requested"
+
+
+def test_prior_block_on_false_positive_incident_does_not_count(db, sf):
+    # A prior block on an incident an analyst later verdicted false_positive does not confirm anything.
+    _setup_auto(db)
+    _prior_block(db, "8.8.8.8", approved_by="admin@test.lab", status="executed", fp=True)
+    iid = _mk_incident(db, source_ips=["8.8.8.8"], sources=3)
+    worker.poll_once(sf, protected_ips_fn=lambda t: set(), blockable_ips_fn=TRUSTF, now=NOW)
+    assert _block_action(db, iid)["status"] == "requested"
+
+
+def test_prior_block_outside_window_does_not_count(db, sf):
+    # Older than the look-back window (default 30 days) -> not counted.
+    _setup_auto(db)
+    _prior_block(db, "8.8.8.8", approved_by="admin@test.lab", status="executed",
+                 created_at=NOW - datetime.timedelta(days=40))
+    iid = _mk_incident(db, source_ips=["8.8.8.8"], sources=3)
+    worker.poll_once(sf, protected_ips_fn=lambda t: set(), blockable_ips_fn=TRUSTF, now=NOW)
+    assert _block_action(db, iid)["status"] == "requested"
+
+
 def test_rate_limit_trips_breaker(db, sf):
     insert_tenant(db, TK)
     db.execute(text("INSERT INTO soar_tenant_settings (tenant_key, rate_limit_per_hour) VALUES (:t, 1)"),

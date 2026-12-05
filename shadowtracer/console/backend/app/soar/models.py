@@ -35,6 +35,8 @@ soar_tenant_settings = Table(
     # Phase 9 follow-up A2: repeat-offender escalation (SOAR-owned).
     Column("repeat_window_seconds", Integer, nullable=False, server_default="86400"),
     Column("escalation_schedule", ARRAY(Integer), nullable=False, server_default="{3600,21600,86400}"),
+    # Phase 9 follow-up C: look-back for the prior_confirmed_offence gate signal (default 30 days).
+    Column("confirmed_offence_window_seconds", Integer, nullable=False, server_default="2592000"),
     Column("updated_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
 )
 

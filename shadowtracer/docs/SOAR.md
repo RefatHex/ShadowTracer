@@ -483,7 +483,26 @@ Lab recovered (clean Docker reset); agent re-enrolled as **064**. Ran the whole 
 
 **Bug found and fixed during this VERIFY.** The worker *decided* auto (`status='approved', approved_by='auto'`) but **never dispatched** it — `apply_action` was wired only into the console approve path (`approvals.approve`), with no executor for auto-approved actions, so an auto block never reached the agent (no auto action had ever reached `executed`). Fix: extracted the dispatch into **`approvals.execute_action`** (shared by the human approve path and the worker); the worker now calls it when `_resolve` yields the auto outcome, recording `executed`/`failed` exactly like a human approval. Regression test: `test_soar_worker.py::test_auto_mode_with_two_signals_auto_executes`.
 
-**Lab-only IOC (auto demo).** A real 2nd signal was needed for auto; `known_repeat` is unavailable to the live decision (fingerprint/`prior_occurrences` are written by the *closer* at close time, but the worker gates on *open* incidents). So `45.33.32.50` was added as a **clearly-labelled `lab-test` source IOC, test tenant only** (`deploy/lab/inject-lab-ioc.sh`): trust 0.6 × source_confidence 1.0 → confidence **60** (counts as `ti_hit`; below 75 so it keeps firing `builtin-ssh-brute-force`). **Never added to any real feed (Spamhaus/Feodo/OTX).** Removed after the demo with `deploy/lab/remove-lab-ioc.sh`.
+**Lab-only IOC (first auto demo).** A real 2nd signal was needed for auto; `known_repeat` is unavailable to the live decision (fingerprint/`prior_occurrences` are written by the *closer* at close time, but the worker gates on *open* incidents). So `45.33.32.50` was added as a **clearly-labelled `lab-test` source IOC, test tenant only** (`deploy/lab/inject-lab-ioc.sh`): trust 0.6 × source_confidence 1.0 → confidence **60** (counts as `ti_hit`; below 75 so it keeps firing `builtin-ssh-brute-force`). **Never added to any real feed (Spamhaus/Feodo/OTX).** Removed after the demo with `deploy/lab/remove-lab-ioc.sh`.
+
+**`prior_confirmed_offence` — a live 2nd signal without the IOC crutch (Part C, follow-up).** Because
+`known_repeat` (fingerprint) is a close-time field and so never counts for an *open* incident, a
+returning attacker on its own never cleared the gate — the demo needed the lab IOC. Added a new gate
+signal that *is* available live: `prior_confirmed_offence` (`soar/repeat_offender.py::prior_confirmed_offences`),
+computed per-IP in the worker and counted toward the 2-signal auto gate. A prior counts **only** when
+all hold, so it can never feed itself into a loop:
+- a **human** approved it (`approved_by` set and not `auto`) — an auto-executed block never confirms anything;
+- it actually **executed** and was **not undone** (`status in ('executed','expired')`);
+- its incident was **not** later verdicted `false_positive`;
+- within a look-back window (`soar_tenant_settings.confirmed_offence_window_seconds`, default **30 days**, admin-set).
+
+The action records the signal with the **prior action id(s)** it relied on (provenance). All other rails
+(provenance anti-spoof, allowlist, asset levels, kill switch, rate/scope limits) still apply. So the
+**second** brute force from an IP a human already confirmed-blocked auto-blocks on `rule_match +
+prior_confirmed_offence` — **no lab IOC** — with the repeat-offender-escalated duration.
+Tests: `test_soar_worker.py::test_prior_confirmed_offence_*` (human-approved → counts; auto → doesn't;
+undone → doesn't; FP incident → doesn't; outside window → doesn't). Migration `c5e7a9b1d3f6`.
+Note: `known_repeat` (fingerprint) is still computed at incident close, so it remains a non-live gate signal.
 
 **YARA trigger caveat (lab platform, not a code gap).** The rows above exercise the whole chain
 *except* the FIM-event→AR inotify hop: on this WSL2 host `syscheckd` realtime delivers only for

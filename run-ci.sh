@@ -31,7 +31,7 @@ declare -A DIR=(
 # deliberately remove some (say why in the commit). A drop below this is a hard failure.
 # intel dropped 109->101: the 8 Python test_yara_scan.py tests were removed when shadowtracer-yara-scan
 # was rewritten to bash (agents have no python3); replaced by the ar-scripts bash self-checks below.
-declare -A MIN=( [console]=254 [ingest]=66 [correlate]=75 [ml]=77 [intel]=101 )
+declare -A MIN=( [console]=259 [ingest]=66 [correlate]=75 [ml]=77 [intel]=101 )
 
 ALL=(console ingest correlate ml intel)
 
