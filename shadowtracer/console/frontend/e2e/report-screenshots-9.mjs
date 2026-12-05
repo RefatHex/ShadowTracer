@@ -19,10 +19,9 @@ try {
 
   await page.goto(`${env.ST_URL}/#/soar`)
   await page.waitForSelector('text=SOAR — automated response', { timeout: 60000 })
-  await page.getByRole('button', { name: 'Playbooks' }).click()
-  await page.waitForSelector('text=Shadow precision', { timeout: 60000 })
+  // Approvals tab (default) — the real pending block_ip action from the live brute force
+  await page.waitForSelector('text=block_ip', { timeout: 60000 })
   await page.waitForTimeout(600)
-
   await page.locator('main').screenshot({ path: out('9-soar.png') })
   console.log('wrote', out('9-soar.png'))
 } finally {
