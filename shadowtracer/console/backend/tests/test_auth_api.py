@@ -26,7 +26,10 @@ def app_settings(lab_env, test_postgres_db, test_clickhouse_db):
         clickhouse_database=test_clickhouse_db,
         kafka_bootstrap_servers="127.0.0.1:9094",
         writer_consumer_group="shadowtracer-writer",
-        access_token_ttl_seconds=2,  # short, for the expiry test
+        # access_token_ttl_seconds left at the default (900s): no test here asserts
+        # access-token expiry, and a 2s TTL made every token in this file expire if the
+        # mint->use gap exceeded 2s under load -> spurious intermittent 401s (see
+        # docs/OPTIMIZATION_BACKLOG.md "console auth test flakiness").
         refresh_token_ttl_seconds=3600,
         lockout_threshold=5,
         lockout_window_seconds=900,
