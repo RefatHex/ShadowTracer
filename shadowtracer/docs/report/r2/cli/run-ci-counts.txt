@@ -1,0 +1,7 @@
+=== collect-count gate (minimum tests per suite) ===
+  ok   console: collected 259 (>= 259)
+  ok   ingest: collected 66 (>= 66)
+  ok   correlate: collected 75 (>= 75)
+  ok   ml: collected 77 (>= 77)
+  ok   intel: collected 101 (>= 101)
+collect-count gate passed

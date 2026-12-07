@@ -11,7 +11,10 @@ from shadowtracer_intel import listgen  # noqa: E402
 from shadowtracer_intel.matcher import Hit, IocSet, Matcher, match, observables  # noqa: E402
 
 NOW = dt.datetime(2026, 11, 6, 12, tzinfo=dt.timezone.utc)
-LATER = NOW + dt.timedelta(days=30)
+# Anchor LATER to whichever is later, the fixed NOW or the real clock, so IOCs stay live for both the
+# NOW-pinned lookup tests AND test_process_* (Matcher.process uses wall-clock now, matcher.py:278) —
+# otherwise this file starts failing once the real date passes a fixed NOW+30d.
+LATER = max(NOW, dt.datetime.now(dt.timezone.utc)) + dt.timedelta(days=30)
 TENANT = "t1"
 
 

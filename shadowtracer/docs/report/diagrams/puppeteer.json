@@ -1,0 +1,2 @@
+{ "executablePath": "/home/refat/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome",
+  "args": ["--no-sandbox", "--disable-gpu"] }

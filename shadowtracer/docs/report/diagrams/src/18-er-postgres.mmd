@@ -1,0 +1,33 @@
+erDiagram
+  TENANTS ||--o{ USERS : "scoped to"
+  TENANTS ||--o{ INCIDENTS : owns
+  TENANTS ||--o{ IOCS : owns
+  USERS ||--o{ AUDIT_LOG : "acts (hash-chained)"
+  INCIDENTS ||--o{ SOAR_ACTIONS : triggers
+  INCIDENTS ||--o{ INCIDENT_TI : enriched_by
+  INCIDENTS ||--o{ DRIFT_EVENTS : "may raise"
+  SOAR_TENANT_SETTINGS ||--|| TENANTS : configures
+  SOAR_ASSET_LEVELS }o--|| TENANTS : "per-asset automation"
+  SOAR_ALLOWLIST }o--|| TENANTS : constrains
+  SOAR_PLAYBOOKS ||--o{ SOAR_PLAYBOOK_VERSIONS : versions
+  SOAR_ACTIONS ||--o{ SOAR_NOTIFICATIONS : notifies
+  SOAR_CHANNELS ||--o{ SOAR_NOTIFICATIONS : via
+  INCIDENTS {
+    bigint id PK
+    varchar tenant_key FK
+    text status "open/closed"
+    text triage_status "escalated/false_positive"
+    text fingerprint
+    int severity
+  }
+  SOAR_ACTIONS {
+    bigint id PK
+    varchar tenant_key FK
+    bigint incident_id FK
+    text action_type "block_ip/quarantine/..."
+    text target
+    text status "requested..executed..undone"
+    text approved_by
+    jsonb signals
+    timestamptz expired_at
+  }

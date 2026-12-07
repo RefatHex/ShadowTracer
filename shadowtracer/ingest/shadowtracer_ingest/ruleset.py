@@ -141,6 +141,46 @@ def all_rule_groups(ruleset_dir: str) -> set:
     return groups
 
 
+def _iter_stix_objects(path: str):
+    """Yield the bundle's top-level "objects" array one STIX object at a
+    time, keeping peak memory flat (~34 MiB) instead of json.load's ~114
+    MiB. json.load materialises all ~18.5k objects at once; that spike on
+    top of the backend's ~100 MiB baseline exceeds the 160 MiB
+    console-backend container limit and OOM-kills the worker on the first
+    /api/attack-coverage request. We only need 750 attack-pattern objects,
+    so we read the file in 1 MiB chunks and decode whole objects out of a
+    small sliding buffer. The bundle is a trusted, well-formed static file,
+    so a decode failure at the buffer tail just means "object not fully
+    read yet" - keep reading."""
+    dec = json.JSONDecoder()
+    buf = ""
+    started = False
+    with open(path, encoding="utf-8") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                return
+            buf += chunk
+            if not started:
+                lb = buf.find("[", buf.find('"objects"'))
+                if lb == -1:
+                    continue  # "objects":[ not fully in the buffer yet
+                buf = buf[lb + 1:]
+                started = True
+            i, n = 0, len(buf)
+            while True:
+                while i < n and buf[i] in " \t\r\n,":
+                    i += 1
+                if i >= n or buf[i] == "]":
+                    break
+                try:
+                    obj, i = dec.raw_decode(buf, i)
+                except json.JSONDecodeError:
+                    break  # object straddles the chunk boundary; read more
+                yield obj
+            buf = buf[i:]
+
+
 @functools.lru_cache(maxsize=1)
 def _load_mitre_tactics(mitre_json_path: str) -> dict:
     """technique_id -> sorted list of tactic names (ATT&CK's
@@ -152,10 +192,8 @@ def _load_mitre_tactics(mitre_json_path: str) -> dict:
     technique id the ruleset references that isn't in the active set
     simply gets an empty tactic list, not an error - reported, not
     hidden."""
-    with open(mitre_json_path, encoding="utf-8") as f:
-        data = json.load(f)
     tactics_by_technique: dict = {}
-    for obj in data.get("objects", []):
+    for obj in _iter_stix_objects(mitre_json_path):
         if obj.get("type") != "attack-pattern":
             continue
         if obj.get("revoked") or obj.get("x_mitre_deprecated"):

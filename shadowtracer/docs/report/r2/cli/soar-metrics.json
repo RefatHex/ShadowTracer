@@ -1,0 +1,19 @@
+{
+    "window_start": "2026-11-06T09:45:05.098102+00:00",
+    "counts": {
+        "approved": 1,
+        "executed": 2,
+        "expired": 5,
+        "refused": 22,
+        "shadow": 1,
+        "undone": 2
+    },
+    "executions": 5,
+    "mttd_seconds": 1.7,
+    "mttc_seconds": 533.7,
+    "mean_to_request_seconds": 13.5,
+    "mean_to_execute_seconds": 518.5,
+    "automation_rate": 0.6,
+    "undo_rate": 0.2222,
+    "false_positive_action_rate": null
+}

@@ -1,0 +1,11 @@
+sequenceDiagram
+  autonumber
+  participant Co as Correlator/closer
+  participant Ml as ML-scorer
+  participant Mf as MLflow registry
+  participant Pg as Postgres
+  Co->>Ml: incident closing -> features
+  Ml->>Mf: load staged model (version pinned)
+  Ml->>Ml: anomaly (HST) + classifier (advisory)
+  Ml->>Pg: write advisory scores + SHAP top-features
+  Note over Ml,Pg: advisory only — never auto-closes or blocks

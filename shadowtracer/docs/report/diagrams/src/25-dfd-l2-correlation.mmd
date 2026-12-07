@@ -1,0 +1,10 @@
+flowchart LR
+  kafka[(Kafka alerts)] --> corr((Correlator<br/>side consumer))
+  corr --> group{"Group by<br/>entity + time window"}
+  group -->|"no open match"| newinc["Create incident"]
+  group -->|"matches open"| upd["Append alerts<br/>to incident"]
+  newinc --> inc[(incidents<br/>Postgres)]
+  upd --> inc
+  inc --> life{"Lifecycle<br/>open → triage → closed"}
+  life --> trans[(incident state<br/>transitions + audit)]
+  inc -->|"at close"| mlclose((ML / investigation<br/>at incident close))

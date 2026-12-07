@@ -1,0 +1,11 @@
+flowchart TB
+  subgraph ch["ClickHouse (ReplicatedReplacingMergeTree, ON CLUSTER lab_cluster)"]
+    ev["events<br/>identity (tenant_id, cluster_node, alert_id)<br/>time · agent · rule · mitre · OCSF src/dst/user"]
+    roll["events_hourly_rollup<br/>(duplicate-safe aggregates)"]
+    ti["ti_matches"]
+    vuln["vulnerability_states"]
+    mlf["ml_* (features, scores, replay events)"]
+  end
+  ev -->|"materialised / scheduled"| roll
+  ev -. retro-hunt scan .-> ti
+  note["Dedup proven with FINAL / OPTIMIZE FINAL (async merges)"]

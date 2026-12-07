@@ -1,0 +1,19 @@
+flowchart TB
+  login([Login + lockout]) --> shell["Console shell<br/>role-scoped navigation"]
+  shell --> mon
+  shell --> intel
+  shell --> resp
+  shell --> about["About"]
+
+  subgraph mon["Monitoring"]
+    direction TB
+    live["Live"] ~~~ agents["Agents"] ~~~ alerts["Alerts"] ~~~ inc["Incidents"] ~~~ incd["Incident detail<br/>ML · TI · graph · investigation"]
+  end
+  subgraph intel["Threat intelligence"]
+    direction TB
+    ti["Threat intel"] ~~~ tis["TI settings"] ~~~ lib["Attack library"] ~~~ camp["Campaigns"] ~~~ cov["ATT&CK coverage"] ~~~ vuln["Vulnerabilities"]
+  end
+  subgraph resp["Response (SOAR)"]
+    direction TB
+    appr["Approvals"] ~~~ hist["Action history"] ~~~ pb["Playbooks"] ~~~ assets["Asset levels"] ~~~ sset["Settings"]
+  end

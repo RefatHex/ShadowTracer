@@ -1,6 +1,6 @@
 # ShadowTracer — Optimisation & Hardening Backlog
 
-Last updated: 2026-12-06
+Last updated: 2026-12-08
 
 ShadowTracer is in a **features-first** period. Anything that is not needed for a
 feature to work correctly goes here instead of blocking feature work. Nothing in
@@ -59,7 +59,7 @@ manager; shipper ~10,000/s; correlator ~530–550/s and Postgres-bound.
 
 | ID | Item | Evidence / current state | Proposed fix | Trigger | Effort |
 |---|---|---|---|---|---|
-| R1 | 577 empty closed incidents in the lab | Replica race, now fixed (e7c3847296); query in `THROUGHPUT_BASELINE.md` §13.6 | Export, then delete | NEXT-OPT | S |
+| R1 | Empty closed incidents in the lab | Replica race, root-caused and fixed (e7c3847296, 2026-11-05); 539 remained by cleanup time (518 test tenant + 21 lab, all created before the fix) | **DONE 2026-12-08:** owner-approved bulk delete after a full reference audit — 0 references in ml_labels / ml_verdict_reviews / campaign_incidents / soar_actions / incident_investigations / incident_ti / fingerprint_verdicts / online_learn_log, 0 ClickHouse features, 0 Qdrant points, and none in any ML train/eval set (0 labels); deleted per tenant with a hash-chained audit entry (`audit_log` 2622-2623); 0 empty closed incidents remain and the audit chain verifies | DONE | S |
 | R2 | ClickHouse replicas share one host | One power cut corrupted both replicas | Production: replicas on separate hosts and power | BFC | M |
 | R3 | Postgres `ALTER ROLE` race in migrations | Suites must run sequentially in CI | Move grants to a separate provisioning step | LATER | S |
 | R4 | Post-crash ClickHouse recovery is manual | `recover-ch-after-crash.sh` needed a human approval | Runbook plus automated detection of broken parts in `/health/detail` | LATER | S |
@@ -70,6 +70,7 @@ manager; shipper ~10,000/s; correlator ~530–550/s and Postgres-bound.
 | R9 | One-off ingest test failure | 2026-11-06 (6.2): the first full ingest run had 1 failure that did not recur in a last-failed rerun or two full reruns (57 passed); its name was lost when `--lf` cleared the cache. Other suites were not running at the time | Run with `-rf` so a failure is named; fix if it recurs | If it recurs | S |
 | R11 | **Vuln shim leaves superseded CVE detections in ClickHouse** (Phase 6.6). The shim answers the connector's `_search` sync read with an empty hit set (so it never issues a spurious delete), but that also means the connector never reconciles away a detection the scanner re-emitted under a new document id when the feed's detection offset changed; `vulnerability_states` accumulates stale rows for the same (agent, package, version, CVE). The console vuln view dedups to the latest per that key, so counts are correct, but the table grows | Implement the scroll read over `vulnerability_states` (return the live doc_ids per agent) so the connector deletes the stale ones, or a periodic prune keyed on (agent, package, version, CVE) keeping max(last_seen) | NEXT-OPT | S |
 | R10 | The lab's free VirusTotal key answers HTTP 429 | 2026-11-06 08:31-08:36: 5 consecutive 429s after only 2 calls that day from ShadowTracer (owner: "vt rate limit crossed"). The worker now backs off 65 s doubling to 6 h, derived from `vt_calls`, so restarts do not retry early. VirusTotal is off for the test tenant | Owner checks the key's quota/usage on virustotal.com, then re-enable it in TI settings | Now (owner) | — |
+| R12 | **Writer exits on transient Kafka `NOT_COORDINATOR` during rebalance** | §4.3.1 benchmark (2026-12-08): at 1,200/s offered load the synchronous offset commit at `shadowtracer/ingest/shadowtracer_ingest/writer.py:397` (`consumer.commit(asynchronous=False)`) raised `KafkaException NOT_COORDINATOR` when the group coordinator moved under load; the process exited and Docker restarted it (no OOM, no crash). **No loss observed** — the uncommitted batch was redelivered and ClickHouse's ReplacingMergeTree deduped it back to exactly the delivered count; the only visible effect was a longer drain and a restart that failed the run-scoped gate | Retry the synchronous commit with bounded backoff on retriable coordinator errors (`NOT_COORDINATOR`, `COORDINATOR_NOT_AVAILABLE`, `REBALANCE_IN_PROGRESS`) rather than letting the exception exit the consumer; re-raise only after the retry budget is spent (dedup already covers the redelivery) | NEXT-OPT | S |
 
 ## 3. Security (before first customer)
 

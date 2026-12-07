@@ -5,6 +5,7 @@ that doesn't actually exist. No mocks - these are the real files this
 ShadowTracer checkout ships."""
 
 import os
+import tracemalloc
 
 import yaml
 
@@ -95,6 +96,25 @@ def test_attack_coverage_map_resolves_tactics_for_a_known_technique():
     assert len(coverage["T1110"]["rule_ids"]) > 0
     # the excluded templated placeholder must never appear as a coverage key
     assert "$(threat.software.id)" not in coverage
+
+
+def test_loading_mitre_tactics_stays_within_backend_memory_budget():
+    """Regression: `json.load` of the 27 MB STIX bundle materialised all
+    ~18.5k objects at once (~114 MiB spike) and OOM-killed the 160 MiB
+    console-backend on the first /api/attack-coverage request. The
+    streaming reader must keep peak allocation small. 64 MiB is well under
+    the container's 160 MiB limit minus the backend's live footprint, and
+    well under the old ~114 MiB spike that would have failed this."""
+    ruleset._load_mitre_tactics.cache_clear()  # measure a cold parse, not the cache
+    tracemalloc.start()
+    try:
+        tactics = ruleset._load_mitre_tactics(MITRE_JSON)
+        peak_mib = tracemalloc.get_traced_memory()[1] / (1024 * 1024)
+    finally:
+        tracemalloc.stop()
+        ruleset._load_mitre_tactics.cache_clear()
+    assert tactics["T1110"], "sanity: the parse must still resolve a known technique"
+    assert peak_mib < 64, f"MITRE parse peaked at {peak_mib:.0f} MiB (budget 64 MiB)"
 
 
 def test_every_sequence_yaml_uses_only_real_rule_groups():

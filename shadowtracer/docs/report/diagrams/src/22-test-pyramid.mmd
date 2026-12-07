@@ -1,0 +1,9 @@
+flowchart TB
+  subgraph pyr["Test layers"]
+    direction TB
+    e2e["E2E / live lab: Playwright console + live SOAR VERIFY + throughput gate"]
+    integ["Integration: suites vs running lab (console/ingest/correlate) — run sequentially (PG OOM)"]
+    unit["Unit + no-lab: ml, intel, bash AR self-checks"]
+    gate["collect-count gate: console>=259 ingest>=66 correlate>=75 ml>=77 intel>=101"]
+  end
+  gate --> unit --> integ --> e2e

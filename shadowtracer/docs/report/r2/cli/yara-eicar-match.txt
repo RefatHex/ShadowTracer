@@ -1,0 +1,5 @@
+ShadowTracer_EICAR_Test /tmp/eicar-test.txt
+
+yara-x-cli 1.23.0 — rule ShadowTracer_EICAR_Test (meta.author = "ShadowTracer")
+A FIM-flagged file is scanned on the agent; a match is shipped to the manager
+as a threat-intelligence alert (file funnel, §3.2.8).

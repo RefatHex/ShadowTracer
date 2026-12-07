@@ -1,0 +1,15 @@
+%%{init: {"themeVariables": {"fontSize": "22px"}}}%%
+sequenceDiagram
+  autonumber
+  participant Ag as Agent (FIM)
+  participant Mg as Manager
+  participant Ar as Agent YARA-X
+  participant CI as CIRCL
+  participant VT as MB / VT
+  Ag->>Mg: FIM change in watched path
+  Mg->>Ar: trigger YARA scan
+  Ar-->>Mg: match / no-match
+  Mg->>CI: hash known-good?
+  CI-->>Mg: known-good → stop
+  Mg->>VT: unknown hash → verdict
+  VT-->>Mg: malicious / clean

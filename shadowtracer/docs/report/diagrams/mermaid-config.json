@@ -1,0 +1,2 @@
+{ "theme": "neutral", "flowchart": { "htmlLabels": true, "curve": "basis" },
+  "themeVariables": { "fontFamily": "Helvetica, Arial, sans-serif", "fontSize": "16px" } }

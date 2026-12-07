@@ -1,0 +1,19 @@
+flowchart TB
+  kafka[(Kafka alerts)] --> scorer((ML-scorer<br/>side consumer))
+  scorer --> hst["Anomaly<br/>(Half-Space Trees)"]
+  scorer --> adwin["Drift (ADWIN)"]
+  hst --> scores[(incident ML scores<br/>Postgres)]
+  adwin --> scores
+  inc[(incidents)] -->|"at close"| atclose((At-close scoring))
+  atclose --> clf["Incident classifier<br/>(GBT + SHAP)"]
+  atclose --> online["Online classifier<br/>(adaptive random forest)"]
+  atclose --> sim["Similar-incident retrieval"]
+  atclose --> rgraph["Relationship graph"]
+  atclose --> llm["Investigation agent<br/>(local LLM, evidence-cited)"]
+  atclose --> fc["Recurrence forecast"]
+  sim --> qdrant[(Qdrant<br/>vectors)]
+  clf --> scores
+  online --> scores
+  llm --> invs[(incident_investigations)]
+  registry[(MLflow<br/>registry)] -.->|promoted model| atclose
+  scores --> inc

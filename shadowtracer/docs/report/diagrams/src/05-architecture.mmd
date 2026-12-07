@@ -1,0 +1,41 @@
+flowchart TB
+  subgraph edge["Endpoint layer"]
+    a1["Agents (FIM · SCA · osquery wodle · YARA active-response)"]
+  end
+  subgraph mgr["Detection layer"]
+    m1["Manager / analysisd (rules, decoders, CDB lists)"]
+  end
+  subgraph bus["Streaming layer"]
+    k1["Kafka — per-tenant topics, TLS/SASL/ACL, 24 partitions"]
+  end
+  subgraph proc["Processing layer"]
+    w1["Writer"]:::p
+    c1["Correlator"]:::p
+    t1["TI-matcher"]:::p
+    s1["ML-scorer"]:::p
+    o1["SOAR worker"]:::p
+  end
+  subgraph store["Storage layer"]
+    d1[("ClickHouse — events")]
+    d2[("Postgres — incidents, TI, ML, SOAR, audit")]
+    d3[("Qdrant — embeddings")]
+    d4[("MLflow (Postgres-backed) — model registry")]
+  end
+  subgraph app["Application layer"]
+    f1["FastAPI backend (RBAC, tenant-scoped, hash-chained audit)"]
+    f2["React/Vite console"]
+    cad["Caddy (TLS reverse proxy)"]
+  end
+  llm[("Ollama — Gemma 4 E4B (host GPU)")]
+  a1 --> m1 --> k1 --> proc
+  w1 --> d1
+  c1 --> d2
+  t1 --> d2
+  s1 --> d2
+  o1 --> d2
+  s1 -. embeddings .-> d3
+  s1 -. models .-> d4
+  f1 --> d1 & d2 & d3 & d4
+  f1 -. investigation .-> llm
+  cad --> f2 --> f1
+  classDef p fill:#e8f0fe,stroke:#3367d6;

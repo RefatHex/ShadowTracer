@@ -1,0 +1,10 @@
+sequenceDiagram
+  autonumber
+  participant Kf as Kafka
+  participant Co as Correlator
+  participant Pg as Postgres
+  Kf->>Co: alert
+  Co->>Co: compute fingerprint (rarity)
+  Co->>Pg: upsert incident (group by fingerprint/campaign)
+  Co->>Pg: append incident alert, bump counts/severity
+  Note over Co,Pg: state in Postgres, not worker memory (survives restart)

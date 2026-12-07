@@ -1,0 +1,16 @@
+sequenceDiagram
+  autonumber
+  participant UI as Analyst
+  participant Be as Backend agent (httpx, 3 steps)
+  participant Db as ClickHouse / Postgres (read-only)
+  participant Lm as Gemma 4 E4B (Ollama)
+  UI->>Be: investigate incident
+  rect rgb(255,238,238)
+    Note over Be,Db: trust boundary — event data is untrusted input
+    Be->>Db: gather (bounded, read-only queries)
+    Db-->>Be: evidence rows
+  end
+  Be->>Lm: step 1 gather -> step 2 summarise
+  Lm-->>Be: draft findings
+  Be->>Be: step 3 verify each claim against evidence (cite or drop)
+  Be-->>UI: cited summary (24/25 facts verified)

@@ -1,0 +1,7 @@
+{
+  "name": "shadowtracer-report-diagrams",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Editable Mermaid sources for the ShadowTracer FYDP report figures; rendered to >=300dpi PNG with mmdc.",
+  "devDependencies": { "@mermaid-js/mermaid-cli": "^11" }
+}

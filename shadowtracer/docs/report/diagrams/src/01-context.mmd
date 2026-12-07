@@ -1,0 +1,19 @@
+flowchart TB
+  analyst(["Analyst / Admin / Viewer"])
+  hosts(["Monitored hosts<br/>(ShadowTracer agents)"])
+  feeds(["Threat-intel feeds<br/>OTX · MISP · abuse.ch · Spamhaus · CERT-PL · CIRCL"])
+  vt(["VirusTotal · MalwareBazaar<br/>(hash lookups, budgeted)"])
+  llm(["Local LLM<br/>Gemma 4 E4B via Ollama (host GPU)"])
+  notify(["Notification channels<br/>email · webhook · Slack · Discord · Telegram"])
+
+  subgraph ST["ShadowTracer platform (Wazuh 4.14.8 fork)"]
+    core["Detection · correlation · threat intel · ML · SOAR · console"]
+  end
+
+  hosts -->|"TLS alerts"| ST
+  ST -->|"active response<br/>(block_ip / quarantine / disable)"| hosts
+  analyst <-->|"HTTPS console (RBAC)"| ST
+  feeds -->|"IOC import"| ST
+  ST <-->|"hash verdicts"| vt
+  ST <-->|"read-only investigation"| llm
+  ST -->|"alerts / approvals"| notify

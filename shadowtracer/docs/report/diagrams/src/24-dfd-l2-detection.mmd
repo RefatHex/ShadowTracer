@@ -1,0 +1,8 @@
+flowchart LR
+  agent([Agent<br/>logs · FIM · inventory · SCA]):::ext --> decode((Decoders<br/>parse to fields))
+  decode --> rules((Ruleset / analysisd<br/>signature + local rules))
+  rules --> fr{"Fingerprint-rarity<br/>weighting (advisory)"}
+  fr --> alerts[(alerts.json)]
+  alerts --> shipper((Shipper<br/>authenticate · per-tenant))
+  shipper --> kafka[(Kafka<br/>shadowtracer.t.KEY.alerts)]
+  classDef ext fill:#eee,stroke:#333;
