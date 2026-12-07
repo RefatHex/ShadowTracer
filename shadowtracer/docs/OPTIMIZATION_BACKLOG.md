@@ -59,7 +59,7 @@ manager; shipper ~10,000/s; correlator ~530–550/s and Postgres-bound.
 
 | ID | Item | Evidence / current state | Proposed fix | Trigger | Effort |
 |---|---|---|---|---|---|
-| R1 | 577 empty closed incidents in the lab | Replica race, now fixed (e7c3847296); query in `THROUGHPUT_BASELINE.md` §13.6 | Export, then delete | NEXT-OPT | S |
+| R1 | Empty closed incidents in the lab | Replica race, root-caused and fixed (e7c3847296, 2026-11-05); 539 remained by cleanup time (518 test tenant + 21 lab, all created before the fix) | **DONE 2026-12-08:** owner-approved bulk delete after a full reference audit — 0 references in ml_labels / ml_verdict_reviews / campaign_incidents / soar_actions / incident_investigations / incident_ti / fingerprint_verdicts / online_learn_log, 0 ClickHouse features, 0 Qdrant points, and none in any ML train/eval set (0 labels); deleted per tenant with a hash-chained audit entry (`audit_log` 2622-2623); 0 empty closed incidents remain and the audit chain verifies | DONE | S |
 | R2 | ClickHouse replicas share one host | One power cut corrupted both replicas | Production: replicas on separate hosts and power | BFC | M |
 | R3 | Postgres `ALTER ROLE` race in migrations | Suites must run sequentially in CI | Move grants to a separate provisioning step | LATER | S |
 | R4 | Post-crash ClickHouse recovery is manual | `recover-ch-after-crash.sh` needed a human approval | Runbook plus automated detection of broken parts in `/health/detail` | LATER | S |
