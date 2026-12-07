@@ -34,7 +34,8 @@ store. The shim **replaces** the indexer for this one data path, so the vulnerab
 retained rather than dropped.
 
 The rendered console screens throughout this chapter were captured from the running lab against the
-**test tenant only**, at 1920×1080; every image was screened to contain no real email address,
+**test tenant only**, at the console's content width (1152 CSS pixels, rendered at 2.5× device scale
+for print clarity); every image was screened to contain no real email address,
 operating-system username, access token, or other tenant's data.
 
 ## 4.2 Testing and Evaluation
@@ -475,6 +476,6 @@ non-blocking, privacy-preserving threat-intelligence subsystem; a suite of advis
 evaluated machine-learning signals; a guarded SOAR subsystem verified end-to-end on the live lab;
 and a role-based console with a tamper-evident audit log. The results are reported honestly: the
 machine-learning negatives are stated, the SOAR timing is defined precisely and reported split by
-mode, the throughput and rules-vs-fingerprint figures are taken from current-harness measurement rather
-than quoted from the superseded code base, and the delivered system is reconciled against the FYDP-1
-proposal item by item in §4.3.7.
+mode, superseded figures from the earlier code base are not carried forward (the throughput and
+rules-vs-fingerprint benchmarks are re-measured under the current harness in §4.3.1–§4.3.2), and the
+delivered system is reconciled against the FYDP-1 proposal item by item in §4.3.7.

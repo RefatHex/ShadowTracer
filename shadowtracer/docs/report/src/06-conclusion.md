@@ -31,17 +31,13 @@ system is reconciled against the FYDP-1 proposal item by item (§4.3.7).
 ## 6.2 Limitation
 
 The work has real limitations, stated plainly. The evaluation is conducted on a single-host
-laboratory with a synthetic corpus, public replay, and recorded adversary-emulation runs, not in a
-production deployment at scale; the SOAR timing figures in particular are lab-scale observations with
-small `n`. The machine-learning components are advisory and experimental: several did not beat their
-baselines, the batch incident classifier collapses across data sources, and no model is positioned as
-an autonomous decider. The rebrand from the upstream platform is partial (the console is rebranded;
-daemon, installer, and path renames are pending a Windows VM). Several capabilities remain plan-only
-or inherited rather than original — host- and network-level isolation and the Windows response
-actions are not yet built, and the OSQuery capability is inherited from Wazuh rather than contributed.
-A small number of originally proposed features (CSV/PDF export and a weekly emailed PDF) were
-deliberately not built in the rebuild. The throughput and rules-vs-fingerprint detection figures are
-taken from current-harness measurement rather than quoted from the superseded base.
+laboratory with a synthetic corpus, public replay, and recorded adversary-emulation runs rather than
+in a production deployment at scale, so the SOAR timing figures in particular are lab-scale
+observations with small `n`. The machine-learning components are advisory and experimental: several
+did not beat their baselines, and no model is positioned as an autonomous decider. Host- and
+network-level endpoint isolation and the Windows response actions are not yet built. The rebrand from
+the upstream platform is partial — the console is rebranded, while the daemon, installer, and path
+renames are pending a Windows VM.
 
 ## 6.3 Future Work
 

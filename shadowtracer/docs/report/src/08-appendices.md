@@ -27,7 +27,7 @@ being re-measured on the quiet host (§4.1) and carry their MLflow run id on ins
 | ML forecast | 44.9 % hit @ 1.5 h window (synthetic timing) | ML evaluation record |
 | SOAR timing by mode | Table 4.8 (auto MTTC 15.78 s, human 1310.61 s; pooled 533.7 s) | live metrics endpoint + per-mode aggregate, 2026-12-06 |
 | Test suite floors | console 259, ingest 66, correlate 75, ml 77, intel 101 (+ AR scripts) | run-ci.sh (enforced floors; actuals confirmed on a fresh run) |
-| Figure 4.9 (SOAR approval + four-eyes refusal) | Approval request staged for this capture (seeded, then removed); the four-eyes refusal banner is the system's genuine response to an owner attempting approval | §4.3.6 note; `approvals.py` |
+| Figure 4.9 (SOAR approval + four-eyes refusal) | Approval request staged for this capture (seeded, then removed); the four-eyes refusal banner is the system's genuine response to an owner attempting approval | §4.3.5 note; `approvals.py` |
 
 ## Appendix B — Figure and diagram index
 
@@ -37,7 +37,7 @@ Rendered design diagrams (at print resolution) and their chapter use:
 
 | Figure | File | Section |
 |---|---|---|
-| 3.1 System context | 01-context | §3.1.3 |
+| 3.1 System context | 01-context | §3.1.2 |
 | 3.2 Data-flow (level 1) | 02-dfd-l1 | §3.1.3 |
 | 3.3 Console navigation map | 28-ui-nav-map | §3.1.4 |
 | 3.4 Component architecture | 05-architecture | §3.2.1 |
@@ -130,15 +130,15 @@ psycopg2 static-linking question — all recorded in `LICENSE_INVENTORY.md` §4.
 
 | Cost component | ShadowTracer (self-hosted) | Commercial SIEM/SOAR |
 |---|---|---|
-| Software licensing | Zero (open-source) | Recurring, volume/endpoint-tied (sourced ranges, References) |
+| Software licensing | Zero (open-source) | Recurring, volume/endpoint-tied |
 | Hardware | One commodity host (≈ Ryzen 5 / 16 GiB class) | Appliance or cloud spend, usually larger |
 | Continuous integration | Zero (local `run-ci.sh`) | Varies |
 | External processing / egress | Zero (hash-only lookups) | Often cloud-processed, egress + sovereignty cost |
 | Staffing | Analyst time (unified workflow) | Analyst time + platform specialists |
 
 The minimal deployable budget is a single commodity server with no software-licensing cost and
-electricity as the main recurring expense. Commercial figures carry their sources and access dates
-(pricing is time-sensitive).
+electricity as the main recurring expense. The commercial comparison is qualitative; licence pricing
+is vendor- and contract-specific and not publicly fixed.
 
 ## Appendix E — Supporting material
 
