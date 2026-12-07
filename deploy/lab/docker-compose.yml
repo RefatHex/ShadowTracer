@@ -1403,6 +1403,17 @@ services:
     mem_limit: 160m
     memswap_limit: 160m
     command: ["python3", "-m", "app.soar.worker"]
+    # soar-worker is a pure poller (no HTTP server), so the shared image's default
+    # HEALTHCHECK (GET :8000/health/ready) can never pass - it showed "unhealthy"
+    # even while working. Override with a real liveness signal: the worker refreshes
+    # soar_worker_state.updated_at at the end of every poll (worker.py) and does NOT
+    # refresh it while a poll errors or hangs, so staleness catches both failure modes.
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import sqlalchemy as sa, sys; from app.config import load_settings; v=sa.create_engine(load_settings().database_url).connect().execute(sa.text('select extract(epoch from now()-updated_at) from soar_worker_state where id=1')).scalar(); sys.exit(0 if v is not None and v < 180 else 1)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
     environment: *console-backend-env
     volumes:
       - ./kafka-certs/ca.crt:/etc/kafka-certs/ca.crt:ro

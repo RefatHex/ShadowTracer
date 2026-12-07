@@ -15,6 +15,13 @@ under GPLv2 (see [LICENSE](LICENSE)).
 release notes on the upstream repo, so it is treated as a release, not a
 release candidate.
 
+**Why 4.14.8 and not 5.0.0-alpha0.** At the fork date the 5.0.0-alpha0 line
+did not yet ship a real, usable ruleset and decoder set — the mature detection
+content that is the main reason to build on Wazuh — whereas 4.14.8 did. Forking
+4.14.8 preserved that inherited detection capability; 5.0.0-alpha0 would have
+meant building on a base whose core detection content was not yet present. See
+[DECISIONS.md](shadowtracer/docs/DECISIONS.md) for the authoritative record.
+
 ## Boundary
 
 All original ShadowTracer code lives under [`shadowtracer/`](shadowtracer/).

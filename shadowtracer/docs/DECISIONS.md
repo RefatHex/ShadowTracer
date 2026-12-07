@@ -1,6 +1,12 @@
 # Decisions
 
-- **Base:** Wazuh 4.14.8 with the classic (non-indexer) rules engine.
+- **Base: Wazuh 4.14.8, not 5.0.0-alpha0.** At the time of the fork (2026-09-29) the 5.0.0-alpha0
+  line did not yet ship a real, usable ruleset and decoder set — the mature detection content that
+  is the principal reason to build on Wazuh at all — whereas 4.14.8 did. Forking 4.14.8 preserved
+  that inherited detection capability; adopting 5.0.0-alpha0 would have meant building on a base
+  whose core detection content was not yet present. This is the authoritative record of that choice
+  (also noted in `UPSTREAM.md` "Fork point" and cited in the report, Appendix A).
+- **Base engine:** Wazuh 4.14.8 with the classic (non-indexer) rules engine.
 - **No Wazuh indexer or dashboard**: replaced by our own storage and console.
 - **Storage:** ClickHouse for events, PostgreSQL for application data.
 - **Console:** our own, not the Wazuh dashboard.

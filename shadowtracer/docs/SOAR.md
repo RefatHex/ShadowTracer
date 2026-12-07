@@ -441,10 +441,17 @@ asset levels (none/approval/auto), repeat-offender escalation, approvals (four-e
 expiry → no-action), undo, cross-tenant 404, and the notifier (5 channels to mock servers, redaction,
 429 retry-after, burst batching, disabled-sends-nothing).
 
-**MTTC approval vs auto.** `GET /api/soar/metrics` computes MTTC (first alert → contained) and the
-automation rate from `soar_actions` + `incidents`; the auto path (no human step) has the lower MTTC by
-construction (it skips the request→approve latency, which the metric breaks out as
-`mean_to_execute_seconds`). The computation is unit-verified in `test_soar_metrics.py`.
+**Timing metrics — precise definitions.** `GET /api/soar/metrics` computes, over actions with a
+non-null `executed_at` in the window, four means from `soar_actions` + `incidents` timestamps:
+**MTTD** = `incidents.created_at − incidents.first_seen` (first alert → incident);
+`mean_to_request_seconds` = `soar_actions.created_at − incidents.created_at` (incident → action
+requested); `mean_to_execute_seconds` = `soar_actions.executed_at − soar_actions.created_at`
+(request → execute — i.e. the approval wait plus command time, ≈ the command time alone on the auto
+path); and **MTTC** = `soar_actions.executed_at − incidents.first_seen` (first alert → contained).
+The endpoint returns a single pooled mean for each; because the auto and human paths differ by
+three to four orders of magnitude in `mean_to_execute_seconds`, a pooled MTTC is misleading and the
+report (§4.3) reports every measure **split by mode (shadow / approval / auto) with `n`**. The
+computation is unit-verified in `test_soar_metrics.py`.
 
 **Deployment notes.** (1) The bash AR scripts must ship in the agent image / shared `active-response/bin`
 (copied onto agent 061 for this run). (2) A periodic **Wazuh `command` wodle** should call
@@ -478,7 +485,7 @@ Lab recovered (clean Docker reset); agent re-enrolled as **064**. Ran the whole 
 | Undo restores | console **Undo** → `reverse_block` → DROP gone → attacker SSH back to `Permission denied` (reaches sshd) |
 | Shadow → promotion | shadow dry-run recorded (blocked nothing); escalated verdict → earned-autonomy gate cleared → playbook promoted to **auto** |
 | Confidence gate holds weak evidence | a lone brute (1 signal: `rule_match`) under an **auto** playbook + **full** asset was still routed to **approval** — the gate refusing to auto-act on a single signal (not a failure) |
-| **Auto-execute (2 signals)** | brute from a TI-flagged IP → `rule_match` + `ti_hit` (conf 60) → **auto-executed with no human**, DROP on 064, attacker locked out; **MTTC 0.04 s** vs **~2250 s** for the human-approval run |
+| **Auto-execute (2 signals)** | brute from a TI-flagged IP → `rule_match` + `ti_hit` (conf 60) → **auto-executed with no human**, DROP on 064, attacker locked out; **request→execute ≈ 0.04 s** (the containment command itself) for this auto run vs **~2250 s** request→execute for the human-approval run (that latency is the wait for a human to approve, not the block). These are the `mean_to_execute_seconds` extremes, **not** MTTC: auto MTTC (first alert→contained) ≈ 16 s and human ≈ 1311 s. The report §4.3 gives the full per-mode table with definitions and `n`. |
 | **EICAR → YARA → SOAR → quarantine → undo** | EICAR dropped on 064 (`/root/downloads/eicar.com`) → `shadowtracer-yara-scan` scans it against the **manager-synced** rule (Wazuh agent-group shared file — nothing copied onto the agent) → match → rule **110201** → incident **496022** → worker **auto-dispatched `collect_evidence`** (read-only) + recorded **`quarantine_file` `requested`** → approved in console as `approver@test.lab` → file moved to `/var/ossec/quarantine/<sha256>` + sha256/path manifest → console **Undo** → `restore` put it back (content/path/sha256 identical; restored perms come back `0600`) |
 
 **Bug found and fixed during this VERIFY.** The worker *decided* auto (`status='approved', approved_by='auto'`) but **never dispatched** it — `apply_action` was wired only into the console approve path (`approvals.approve`), with no executor for auto-approved actions, so an auto block never reached the agent (no auto action had ever reached `executed`). Fix: extracted the dispatch into **`approvals.execute_action`** (shared by the human approve path and the worker); the worker now calls it when `_resolve` yields the auto outcome, recording `executed`/`failed` exactly like a human approval. Regression test: `test_soar_worker.py::test_auto_mode_with_two_signals_auto_executes`.
