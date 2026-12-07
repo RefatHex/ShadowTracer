@@ -1,0 +1,15 @@
+flowchart LR
+  subgraph tenantA["Tenant A"]
+    a1["shadowtracer.t.A.alerts<br/>(24 partitions, key tenant:agent)"]
+    a2["shadowtracer.t.A.dead<br/>(dead-letter)"]
+  end
+  subgraph tenantB["Tenant B"]
+    b1["shadowtracer.t.B.alerts"]
+    b2["shadowtracer.t.B.dead"]
+  end
+  note["TLS + SASL + per-tenant ACLs<br/>a tenant can touch only its own topics"]
+  a1 --> gw["Writer group"]
+  a1 --> gt["TI-matcher group"]
+  a1 --> gm["ML-scorer group"]
+  b1 --> gw & gt & gm
+  note2["Side consumers in own groups — never block the writer"]

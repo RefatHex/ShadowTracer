@@ -1,0 +1,19 @@
+stateDiagram-v2
+  [*] --> requested: gate+rails pass (approval mode)
+  [*] --> shadow: shadow mode (never executes)
+  [*] --> approved: auto mode
+  requested --> approved: four-eyes approve
+  requested --> refused: reviewer refuses
+  approved --> executed: active response ok
+  approved --> failed: active response error
+  executed --> expired: timed block elapses
+  executed --> undone: analyst undo
+  shadow --> [*]
+  refused --> [*]
+  failed --> [*]
+  expired --> [*]
+  undone --> [*]
+  note right of executed
+    expired/executed + human-approved + not-FP
+    => counts as prior_confirmed_offence
+  end note

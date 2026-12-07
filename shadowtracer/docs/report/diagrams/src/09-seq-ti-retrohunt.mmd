@@ -1,0 +1,16 @@
+sequenceDiagram
+  autonumber
+  participant Kf as Kafka
+  participant Tm as TI-matcher
+  participant Pg as Postgres (iocs)
+  participant Ch as ClickHouse events
+  Kf->>Tm: alert (side consumer, own group)
+  Tm->>Pg: lookup indicators (ip/domain/hash)
+  Tm->>Pg: record ioc_sighting + link incident
+  Note over Tm: never blocks the hot write path
+  rect rgb(238,244,255)
+    Note over Tm,Ch: Retro-hunt (on new IOC)
+    Tm->>Ch: scan last 7d (<=5k IOC, 20k ev, 60s cap)
+    Ch-->>Tm: historical hits
+    Tm->>Pg: backfill sightings
+  end

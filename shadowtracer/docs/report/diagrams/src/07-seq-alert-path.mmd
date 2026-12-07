@@ -1,0 +1,15 @@
+sequenceDiagram
+  autonumber
+  participant Ag as Agent
+  participant Mg as Manager/analysisd
+  participant Sh as Shipper
+  participant Kf as Kafka (tenant topic)
+  participant Wr as Writer
+  participant Ch as ClickHouse events
+  Ag->>Mg: syscheck / log event
+  Mg->>Mg: decode + rule match (+ CDB lists)
+  Mg->>Sh: alert JSON
+  Sh->>Kf: produce (key = tenant_key:agent_id)
+  Kf->>Wr: consume batch
+  Wr->>Ch: INSERT with dedup token
+  Note over Wr,Ch: ReplacingMergeTree dedups retries and replays at merge

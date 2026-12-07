@@ -1,0 +1,10 @@
+stateDiagram-v2
+  [*] --> open: correlator creates
+  open --> open: more alerts (counts/severity bump)
+  open --> escalated: analyst escalates
+  open --> false_positive: analyst dismisses
+  escalated --> closed: resolved
+  open --> closed: resolved
+  closed --> open: recurrence (same fingerprint)
+  false_positive --> [*]
+  closed --> [*]

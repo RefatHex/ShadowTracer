@@ -2,8 +2,9 @@
 
 ## Appendix A — Evidence index
 
-Every quantitative claim in the report traces to a source. Figures marked *pending re-run* are
-being re-measured on the quiet host (§4.1) and carry their MLflow run id on insertion.
+Every quantitative claim in the report traces to a source. The throughput and detection benchmarks
+were measured on the quiet host (§4.1); each carries its command, commit, and (for the
+machine-learning comparison) its MLflow run id.
 
 **Table A.1 — Evidence index.**
 
@@ -13,9 +14,9 @@ being re-measured on the quiet host (§4.1) and carry their MLflow run id on ins
 | Lab host | Ryzen 5 7600 (6c/12t), ≈ 15.6 GiB RAM | live host, §4.1 |
 | Memory budget (default profile) | ≈ 10,624 MiB; ceiling ≈ 13,824 MiB | DEV_SETUP (memory) |
 | SOAR worker memory | ≈ 160 MB | SOAR build log |
-| End-to-end throughput | *pending re-run* | THROUGHPUT_BASELINE (superseded baseline); re-measured §4.3.1 |
-| Per-stage ceilings (shipper/analysis/writer/correlator/matcher) | *pending re-run* | OPTIMIZATION notes (baseline); re-measured §4.3.1 |
-| Rules-only vs fingerprint-rarity (detection rate, FP/day) | *pending re-run, current harness, MLflow run ids* | §4.3.2 |
+| Ingest-to-stores throughput (Kafka→writer/correlator→stores) | Sustained max ≈ 1,000 ev/s, lossless and duplicate-free (drain 4 s, 0 dead letters); ≈ 86 M/day is an extrapolation | throughput gate (`deploy/load/throughput_gate.sh`, 1000/120/seed 42, RETIME=1), §4.3.1; commit `a629474abe` |
+| Per-stage ceilings (writer/correlator from this run; shipper/analysis/matcher earlier) | writer ≥ 1,500/s, correlator ≈ 1,000–1,200/s (binding) — this run; shipper ≈ 10,000/s, analysisd ≈ 4,000/s per manager, ti-matcher ≈ 8,500/s @ 77 MiB — earlier notes | §4.3.1; OPTIMIZATION / THREAT\_INTEL notes, 2026-11 (earlier measurements, not re-run) |
+| Rules-only vs fingerprint-rarity (detection rate, FP/day, PR-AUC) | replay fold: rules-only recall 1.00 @ 0.09 FP/day (PR-AUC 0.978), rarity-featured model PR-AUC 0.997; rarity alone PR-AUC 0.16 vs rule-level 0.59 overall (lab/synthetic) | §4.3.2; `shadowtracer_ml.evaluate run` / `anomaly`, MLflow run `160ff17b`; commit `a629474abe` |
 | TI feed import counts | CERT Polska 126,149 domains; CIRCL 274,339; Spamhaus 1,762 + 90 CIDR; OTX 8,241 | THREAT_INTEL (2026-11-06 snapshot) |
 | Retro-hunt bounds | 7 days, ≤ 5,000 IOCs, 20,000 events, 60 s | THREAT_INTEL |
 | ML foundation first eval | PR-AUC 0.992 vs 0.981 (not promoted) | ML evaluation record |
@@ -150,9 +151,15 @@ is vendor- and contract-specific and not publicly fixed.
 dispatch: `test_soar_worker.py::test_auto_mode_with_two_signals_auto_executes`. SOAR metrics:
 `test_soar_metrics.py`.
 
-**CLI evidence (§4.2–§4.3).** `run-ci.sh` per-suite counts; audit-chain verification
-(`verify-audit-chain`); SOAR metrics response. Deferred CLI crops (captured with the quiet-host /
-live-block runs): an iptables DROP rule during a live block, a YARA match on the agent, and the
-throughput-gate output.
+**CLI evidence (§4.2–§4.3).** `run-ci.sh` per-suite counts (Figure 4.3); audit-chain verification
+(Figure 4.4); SOAR metrics response (Figure 4.6). Two further output-only crops are reproduced here:
+the agent-side YARA match on a FIM-flagged EICAR test file (Appendix E.1), and the throughput-gate
+output for the sustained-maximum run of §4.3.1 (Appendix E.2). The iptables DROP crop is omitted; a
+live block is instead evidenced end-to-end in §4.3.5, where the agent-side block rule and the
+attacker's subsequent SSH time-outs were verified directly on the agent during the block.
+
+![Appendix E.1 — Agent-side YARA-X match on a FIM-flagged EICAR test file](../r2/cli/yara-eicar-match.png)
+
+![Appendix E.2 — Throughput gate: sustained-maximum run at 1,000 events/s (run-scoped, lossless)](../r2/cli/throughput-gate.png)
 
 **Task allocation.** The per-author task breakdown is given in §3.4.

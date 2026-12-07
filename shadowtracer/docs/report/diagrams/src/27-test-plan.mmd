@@ -1,0 +1,13 @@
+flowchart TB
+  dev([Developer change]) --> write["Write / extend tests<br/>unit · integration · live"]
+  write --> ci{{"run-ci.sh (local, no paid CI)"}}
+  ci --> gate{"collect-count gate<br/>console≥259 · ingest≥66 · correlate≥75 · ml≥77 · intel≥101"}
+  gate -->|"below floor"| failc["Fail: missing tests"]
+  gate -->|"ok"| unit["Unit + no-lab suites<br/>ml · intel · bash AR self-checks"]
+  unit --> integ["Integration vs running lab<br/>console · ingest · correlate — sequential (PG OOM)"]
+  integ --> e2e["E2E / live lab<br/>Playwright console · live SOAR VERIFY · throughput gate"]
+  e2e --> audit["Audit-chain verification"]
+  audit --> pass(["Pass → merge"])
+  unit -->|"fail"| fix["Fix + re-run"]
+  integ -->|"fail"| fix
+  e2e -->|"fail"| fix

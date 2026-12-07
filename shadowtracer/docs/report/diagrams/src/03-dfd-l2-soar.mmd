@@ -1,0 +1,21 @@
+flowchart TB
+  inc[(incidents)]
+  worker((SOAR worker<br/>polls open incidents))
+  gate{"Confidence gate<br/>MIN_SIGNALS = 2 non-model signals"}
+  rails["Safety rails<br/>kill-switch · allowlist · provenance · rate/scope · circuit-breaker"]
+  mode{"Automation level<br/>shadow / approval / auto"}
+  approvals[(soar_actions<br/>status=requested)]
+  exec((Execute<br/>active response))
+  settings[(soar_tenant_settings<br/>soar_asset_levels<br/>soar_allowlist)]
+  notif((Notifier)) --> ch[(soar_channels / soar_notifications)]
+
+  inc --> worker --> gate
+  settings --> gate
+  gate -->|">= 2 signals"| rails --> mode
+  gate -->|"< 2"| drop["No action (logged)"]
+  mode -->|shadow| shadowlog[(soar_actions<br/>status=shadow)]
+  mode -->|approval| approvals -->|"four-eyes approve"| exec
+  mode -->|auto| exec
+  exec --> agent([Agent / firewall])
+  exec --> notif
+  exec -->|"timed expiry / undo"| inc

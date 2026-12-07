@@ -1,0 +1,11 @@
+sequenceDiagram
+  autonumber
+  participant UI as Console
+  participant Be as Backend
+  participant Em as Sentence-Transformers (all-MiniLM-L6-v2)
+  participant Qd as Qdrant
+  UI->>Be: open incident -> "similar"
+  Be->>Em: embed incident summary
+  Em->>Qd: vector search (tenant-filtered)
+  Qd-->>Be: top-k neighbours
+  Be-->>UI: ranked similar incidents (p@5 modest, advisory)

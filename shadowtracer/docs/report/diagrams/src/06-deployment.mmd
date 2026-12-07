@@ -1,0 +1,30 @@
+flowchart TB
+  subgraph host["Single host (WSL2 + Docker Compose, host GPU)"]
+    direction TB
+    subgraph net["Isolated lab network"]
+      direction TB
+      agents["agent-ubuntu · agent-rocky"] --> mgr["manager<br/>(analysisd, vuln-detector)"]
+      mgr --> kfk["kafka 3.9.0"]
+      mgr --> shim["vuln-shim<br/>(OpenSearch contract → ClickHouse)"]
+      subgraph stores["Data + model services"]
+        direction TB
+        chA["clickhouse-01"] --- chB["clickhouse-02"]
+        chA --- keeper["clickhouse-keeper"]
+        pg["postgres 16"]
+        qd["qdrant"]
+        ml["mlflow 3.18"]
+      end
+      kfk --> chA
+      shim --> chA
+      subgraph app["Application tier"]
+        direction TB
+        caddy["caddy (TLS)"] --> fe["console-frontend (React)"] --> be["console-backend (FastAPI)"]
+      end
+      be --> pg
+      be --> chA
+      be --> qd
+      be --> ml
+    end
+    ollama["ollama + Gemma 4 E4B (GPU)"]
+    be --> ollama
+  end

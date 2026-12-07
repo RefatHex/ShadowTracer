@@ -1,0 +1,22 @@
+flowchart LR
+  agent([Agent]):::ext
+  console([Console user]):::ext
+
+  agent -->|alerts| p1((Shipper))
+  p1 -->|"per-tenant topic"| kafka[(Kafka<br/>shadowtracer.t.KEY.alerts)]
+  kafka --> p2((Writer))
+  p2 --> ch[(ClickHouse<br/>events)]
+  kafka --> p3((Correlator))
+  p3 --> pg[(Postgres<br/>incidents + state)]
+  kafka --> p4((TI-matcher))
+  p4 --> pg
+  kafka --> p5((ML-scorer))
+  p5 --> pg
+  p3 -->|"at incident close"| p6((ML / investigation))
+  p6 --> pg
+  pg --> p7((SOAR worker))
+  p7 -->|"active response"| agent
+  console <-->|"REST, tenant-scoped"| api((Console API))
+  api --> pg
+  api --> ch
+  classDef ext fill:#eee,stroke:#333;

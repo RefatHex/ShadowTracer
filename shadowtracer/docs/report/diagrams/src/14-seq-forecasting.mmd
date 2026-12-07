@@ -1,0 +1,10 @@
+sequenceDiagram
+  autonumber
+  participant Be as Backend
+  participant Pg as Postgres (incident history)
+  participant Fc as Forecaster (stdlib gap-IQR, not Prophet)
+  Be->>Pg: fetch recurrence history for fingerprint
+  Pg-->>Be: timestamps of prior occurrences
+  Be->>Fc: inter-arrival gaps -> IQR window
+  Fc-->>Be: next-occurrence window (synthetic-timing eval only)
+  Be->>Pg: store recurrence_forecasts

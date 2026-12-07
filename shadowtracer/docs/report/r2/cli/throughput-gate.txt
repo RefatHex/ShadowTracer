@@ -1,0 +1,12 @@
+== load: rate=1000 dur=120s seed=42 retime=1 target=kafka (Kafka -> writer/correlator -> stores)
+
+---- gate (run-scoped) ----
+delivered         = 120000
+clickhouse events = 120000   (expected == delivered)
+pg memberships    = 120000   (expected == delivered, key-join scoped)
+drain             = 4s
+dead letters      = 0
+restarts          = 0
+pg peak rss       = 196.2 / 448 MiB   anon+slab, OOM-relevant (margin 56.2%)
+writer p50/p95 ms = 780 / 1459         alert -> ClickHouse row latency (RETIME=1)
+GATE PASS

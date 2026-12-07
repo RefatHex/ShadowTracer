@@ -1,0 +1,25 @@
+flowchart TB
+  start([Open incident; matching playbook triggered])
+  start --> asset{"Asset level of the agent?"}
+  asset -->|none| refNone["Refuse every target<br/>reason: asset_level_none (audited)"]
+  asset -->|full / approval| rails{"Safety rails (per target, in order)"}
+
+  rails -->|"kill switch on (global or tenant)"| refKill["Refuse: kill_switch"]
+  rails -->|"target allowlisted:<br/>RFC1918 / loopback / reserved /<br/>agent-or-manager IP / admin CIDR"| refAllow["Refuse: allowlist"]
+  rails -->|"IP from an untrusted (user-controllable) field"| refProv["Refuse: anti_spoof untrusted_field"]
+  rails -->|"1 observation and no TI hit"| refSpoof["Refuse: anti_spoof single_observation"]
+  rails -->|"rate limit reached / breaker tripped"| down["Allowed, but force approval<br/>+ trip circuit breaker"]
+  rails -->|"pass: NOT allowlisted, trusted field,<br/>&ge;2 observations or TI, within limits"| mode
+
+  down --> mode{"Playbook mode &times; asset &times; confidence gate"}
+  mode -->|"shadow mode"| shadow["Shadow: record the would-have action,<br/>execute nothing"]
+  mode -->|"auto mode AND asset = full AND<br/>gate &ge; 2 counting signals AND<br/>no rail downgrade"| auto["AUTO: execute now &middot; approved_by = auto<br/>no human &middot; timed block"]
+  mode -->|"otherwise: approval mode, non-full asset,<br/>gate &lt; 2 signals, or a downgrade"| appr["Approval request &middot; status = requested<br/>notify; a human approves in the console, which dispatches"]
+
+  auto --> exp["Timed block expires &rarr; auto-reversed"]
+  appr --> ttl["Unanswered past approval TTL &rarr; expired (no action)"]
+
+  gatebox["Confidence gate — counting signals (need &ge; 2):<br/>rule_match &middot; ti_hit &ge; 50 &middot; known_repeat (fingerprint) &middot;<br/>kev_cve &middot; prior_confirmed_offence<br/>(model ml_score / ml_anomaly_score: advisory, never counted)"]
+  esc["Repeat-offender escalation (block_ip):<br/>block duration grows per prior offence within the<br/>repeat window, capped at block_max_seconds.<br/>prior_confirmed_offence = a prior HUMAN-approved,<br/>executed, non-undone, non-false-positive block on<br/>this IP within the window — and it COUNTS toward the gate."]
+  mode -.uses.-> gatebox
+  gatebox -.feeds.-> esc

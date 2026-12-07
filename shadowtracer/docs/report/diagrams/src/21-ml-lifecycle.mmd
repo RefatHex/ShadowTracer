@@ -1,0 +1,10 @@
+flowchart LR
+  data["Labelled corpus<br/>(group + time splits)"] --> train["Train / eval harness"]
+  train --> reg[("MLflow registry<br/>version + run id")]
+  reg --> stage{"Promote?"}
+  stage -->|"beats baseline, no confound"| staged["Staging"]
+  stage -->|"confound / collapse"| notprom["Not promoted (honest null)"]
+  staged --> serve["Scorer loads pinned version"]
+  serve --> advisory["Advisory scores on incidents"]
+  advisory -. feedback / drift (ADWIN) .-> train
+  serve --> rollback["Rollback to prior version"]

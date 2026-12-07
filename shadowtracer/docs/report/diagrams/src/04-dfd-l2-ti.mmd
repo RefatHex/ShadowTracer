@@ -1,0 +1,13 @@
+flowchart TB
+  feeds([External feeds]) --> importer((Feed importer))
+  importer --> iocs[(iocs / ti_sources<br/>Postgres)]
+  importer --> cdb["CDB lists on manager<br/>(analysisd-native match)"]
+  alerts[(Kafka alerts)] --> matcher((TI-matcher<br/>side consumer))
+  iocs --> matcher
+  matcher --> sight[(ioc_sightings / incident_ti)]
+  sight --> inc[(incidents)]
+  retro((Retro-hunt<br/>7d, <=5k IOC, 20k ev, 60s)) --> ch[(ClickHouse events)]
+  iocs --> retro
+  retro --> sight
+  vt((VirusTotal / MBZ<br/>cached + budgeted)) --> verdicts[(vt_verdicts / hashlookup_verdicts)]
+  kev((KEV / EPSS enrich)) --> vuln[(kev_vulnerabilities / epss_scores<br/>vulnerability_states)]

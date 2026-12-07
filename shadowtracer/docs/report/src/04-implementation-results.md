@@ -2,10 +2,9 @@
 
 This chapter reports what was built and how it is run (§4.1), how it is tested (§4.2), and the
 measured results (§4.3) — including an honest reconciliation of the delivered system against the
-FYDP-1 proposal (§4.3.7) — before the chapter summary (§4.4). Where a result depends on a benchmark
-that must be run on a quiet, healthy lab host, the
-figure is marked **pending re-run** and its measurement protocol is stated; such figures are being
-re-measured and are not quoted from superseded sources.
+FYDP-1 proposal (§4.3.7) — before the chapter summary (§4.4). Every benchmark was run on the quiet,
+healthy lab host of §4.1; each figure states its measurement protocol, and no figure is quoted from a
+superseded source.
 
 ## 4.1 Environment Setup
 
@@ -193,39 +192,81 @@ checked with this tool.
 ### 4.3.1 Pipeline throughput
 
 The throughput target (NFR-2) is to sustain the lab's event rate without unbounded consumer lag. The
-measurement protocol is a sustained-maximum replay into the shipper with the pipeline draining to
-the event and incident stores, on the quiet host specified in §4.1, reporting the sustained
-end-to-end rate and the per-stage ceilings (shipper, analysis, writer, correlator, matcher). Earlier
-baselines recorded an end-to-end rate of the order of a few hundred events per second (correlator-
-and PostgreSQL-bound) with higher per-stage ceilings upstream.
+measurement is the run-scoped throughput gate (`deploy/load/throughput_gate.sh`): it injects a
+fixed-rate load at the **Kafka boundary** and drains it through the **writer → ClickHouse** and
+**correlator → PostgreSQL** stages, asserting for each run that ClickHouse and PostgreSQL hold exactly
+the delivered count (scoped by the run's own keys), with zero dead letters and no consumer restart.
+This exercises the ingest-to-stores path (Kafka → writer/correlator → stores); it does **not** drive
+the agent → analysisd → shipper front end, so the figure below is a Kafka-to-stores rate, not a
+front-to-back end-to-end rate. The host is the quiet Ryzen 5 7600 (6 cores / 12 threads, ≈ 15.6 GiB)
+of §4.1; each run replays the real anonymised corpus with realistic inter-arrival timing (`RETIME=1`)
+for 120 s.
 
-> **Pending re-run (quiet host).** The sustained end-to-end rate and per-stage ceilings are being
-> re-measured on the host in §4.1; the figures and any per-day projection (explicitly an
-> extrapolation from the sustained per-second rate, not a measured daily total) are inserted here
-> from that run. They are not quoted from the superseded FYDP-1 repository.
+On a rate ramp the gate passes cleanly up to **1,000 events per second**: at 1,000/s all 120,000
+delivered events land in both ClickHouse and PostgreSQL, the backlog drains in **4 s** with **0 dead
+letters** and **0 within-run restarts**, the alert→ClickHouse-row latency is **p50 0.78 s / p95
+1.46 s**, and PostgreSQL's OOM-relevant working set peaks at **196 / 448 MiB** (ClickHouse ≈ 1.3 /
+2.0 GiB). The gate output for this run is reproduced in Appendix E. Above 1,000/s the pipeline stays
+**lossless and duplicate-free** but no longer drains within the gate window, which is what pins the
+clean sustained maximum: at 1,200/s one writer hit a transient Kafka coordinator error
+(`NOT_COORDINATOR`) on an offset commit and was cleanly restarted, after which the uncommitted batch
+was redelivered and ClickHouse's ReplacingMergeTree collapsed the duplicates back to exactly the
+delivered 144,000 (verified by distinct event identity and by the matching 144,000 PostgreSQL
+memberships); at 1,500/s ClickHouse kept up while the correlator fell about 1,000 behind at the sample
+point and caught up to the full 180,000 roughly 8 s after the last event — lag, not loss.
+
+The **sustained maximum at which the pipeline both keeps up and drains cleanly is therefore ≈ 1,000
+events per second**, and the **binding stage is the correlator** (one PostgreSQL transaction per
+alert); the writer/ClickHouse stage keeps up to at least 1,500/s. A per-day figure of **≈ 86 million
+events per day** is an **extrapolation** from the sustained per-second rate, not a measured daily
+total. This roughly doubles the project's earlier ≈ 500 events/s baseline (the raised PostgreSQL
+memory budget and the correlator work account for the gain). The upstream front-end stages were not
+isolated in this run — isolating them would mean stopping shared consumers on the live lab — so their
+ceilings are carried from the project's earlier optimisation measurements and labelled as such:
+shipper ≈ 10,000/s, analysisd ≈ 4,000/s per manager, and the threat-intelligence matcher ≈ 8,500
+alerts/s at 77 MiB (OPTIMIZATION / THREAT\_INTEL notes, 2026-11), all comfortably above the
+correlator-bound ceiling.
 
 ### 4.3.2 Detection behaviour: rules-only vs fingerprint-rarity
 
-The headline detection comparison is between **rules-only** detection and detection augmented by
-**fingerprint-rarity** weighting, measured on the current harness as detection rate and
-false-alerts-per-day, with each figure carrying its MLflow run identifier.
+The headline detection comparison is between **rules-only** detection (the incident's maximum rule
+level) and detection by the **fingerprint-rarity-featured** foundation model, measured on the current
+harness. The closest existing evaluation with exactly these two arms is the foundation binary
+evaluation (`shadowtracer_ml.evaluate run`), whose baseline arm is the rule-level score and whose
+model arm is a logistic model over the foundation feature set (which includes the fingerprint-rarity
+signal). It reports recall, precision, PR-AUC and false alerts per day for both arms and logs an
+MLflow run; the threshold for each arm is chosen on the validation split (maximum F1), not against a
+fixed false-alert budget. All data is **laboratory/synthetic** (a synthetic corpus and public
+attack-telemetry replay); the numbers below are from MLflow run `160ff17b` over 391 labelled
+incidents.
 
-> **Pending re-run (quiet host), current harness.** This comparison is being produced on the
-> current 4.14.8 pipeline with MLflow run ids. The FYDP-1 proposal reported figures of this kind
-> (a recall near 0.900; rules ≈ 64 % vs fingerprint ≈ 81 %; a false-alert reduction from ≈ 185 to
-> ≈ 101 per day). Those figures originate from the earlier, since-dropped 5.0.0 code base and a
-> synthetic corpus and are **not reproducible** on the current system; they are reported in §4.3.7 as
-> dated FYDP-1-era figures only; they are **superseded** here by the current-harness measurement and
-> are not carried forward. The separately proposed "17/50 → 39/50" behaviour detector was **not shipped**
-> (it produced too many false positives and the fingerprint-rarity signal already caught the same
-> cases); it is reported as an honest negative result (§4.3.7) and is **not** re-run.
+On the time-ordered fixed test set the final window contained only benign incidents (73 of 73), so
+recall and PR-AUC are undefined there and the model was correctly **not promoted** — an honest
+limitation of a small, time-split corpus rather than a model that was quietly kept. The fold that
+actually contains attacks is the held-out **replay** source family (90 incidents, 89 attack): the
+**rules-only** baseline already reaches **recall 1.00 at 0.09 false alerts per day** (PR-AUC 0.978),
+while the **rarity-featured model** ranks marginally better by PR-AUC (**0.997**) but at its
+validation-chosen threshold is more conservative (recall 0.43, 0 false alerts per day). Taken in
+isolation (the `anomaly` evaluation over 301 warm-scored incidents, 19 attack), the fingerprint-rarity
+signal is a **weak overall discriminator** (PR-AUC 0.16) next to the rule level (0.59), because most
+rare patterns in this lab are benign; the two are comparable only within the replay family (≈ 0.90).
+The reading is that on this lab/synthetic corpus **rules-only detection is already strong** and the
+fingerprint-rarity signal adds ranking value chiefly within replay, which is why the machine-learning
+layer stays advisory (§4.3.3).
+
+This is why the superseded FYDP-1 figures of this kind (a recall near 0.900; rules ≈ 64 % vs
+fingerprint ≈ 81 %; a false-alert reduction from ≈ 185 to ≈ 101 per day) are **not carried forward**:
+they originate from the earlier, since-dropped 5.0.0 code base and its synthetic corpus and are **not
+reproducible** on the current system (reported as dated FYDP-1-era figures in §4.3.7 only). The
+separately proposed "17/50 → 39/50" behaviour detector was **not shipped** (it produced too many
+false positives and the fingerprint-rarity signal already caught the same cases); it is reported as an
+honest negative result (§4.3.7) and is **not** re-run.
 
 ### 4.3.3 Machine-learning evaluation
 
 Every machine-learning component is advisory and experimental (NFR-6), evaluated with group-aware
 (by incident) and time-aware splits to avoid leakage, and reported with its negative results. The
-figures below are sourced from the project's machine-learning evaluation record; those that depend
-on the quiet-host re-run are marked.
+figures below are sourced from the project's machine-learning evaluation record.
 
 **Table 4.7 — Machine-learning evaluation results (advisory, experimental).**
 
@@ -476,6 +517,10 @@ non-blocking, privacy-preserving threat-intelligence subsystem; a suite of advis
 evaluated machine-learning signals; a guarded SOAR subsystem verified end-to-end on the live lab;
 and a role-based console with a tamper-evident audit log. The results are reported honestly: the
 machine-learning negatives are stated, the SOAR timing is defined precisely and reported split by
-mode, superseded figures from the earlier code base are not carried forward (the throughput and
-rules-vs-fingerprint benchmarks are re-measured under the current harness in §4.3.1–§4.3.2), and the
-delivered system is reconciled against the FYDP-1 proposal item by item in §4.3.7.
+mode, superseded figures from the earlier code base are not carried forward. The benchmarks were re-measured
+under the current harness: the pipeline sustains **≈ 1,000 events per second** into both stores,
+lossless and duplicate-free, with the correlator (one PostgreSQL transaction per alert) the binding
+stage (§4.3.1); on the lab/synthetic corpus **rules-only detection already separates attacks strongly**
+(recall 1.00 at 0.09 false alerts/day on the replay family) and the fingerprint-rarity signal adds
+only marginal ranking value, which is why the machine-learning layer stays advisory (§4.3.2, MLflow run
+`160ff17b`). The delivered system is reconciled against the FYDP-1 proposal item by item in §4.3.7.

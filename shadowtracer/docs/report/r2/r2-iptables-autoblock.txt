@@ -1,0 +1,4 @@
+[2026-12-06 18:47:31 UTC] agent 064 (45.33.32.10)
+# iptables -S INPUT
+-P INPUT ACCEPT
+-A INPUT -s 45.33.32.50/32 -j DROP
