@@ -1,4 +1,4 @@
-flowchart TB
+flowchart LR
   kafka[(Kafka alerts)] --> corr((Correlator<br/>side consumer))
   corr --> group{"Group by<br/>entity + time window"}
   group -->|"no open match"| newinc["Create incident"]

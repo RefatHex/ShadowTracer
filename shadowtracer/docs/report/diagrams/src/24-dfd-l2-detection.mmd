@@ -1,4 +1,4 @@
-flowchart TB
+flowchart LR
   agent([Agent<br/>logs · FIM · inventory · SCA]):::ext --> decode((Decoders<br/>parse to fields))
   decode --> rules((Ruleset / analysisd<br/>signature + local rules))
   rules --> fr{"Fingerprint-rarity<br/>weighting (advisory)"}

@@ -1,4 +1,4 @@
-flowchart TB
+flowchart LR
   dev([Developer change]) --> write["Write / extend tests<br/>unit · integration · live"]
   write --> ci{{"run-ci.sh (local, no paid CI)"}}
   ci --> gate{"collect-count gate<br/>console≥259 · ingest≥66 · correlate≥75 · ml≥77 · intel≥101"}
